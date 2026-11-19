@@ -1,0 +1,12 @@
+# mm_powders.yaml 과 같고 B 를 같은 지름의 구로 (클럼프 없음, v_rms 원인 시험)
+version: 1
+powders:
+  A_spheres:
+    material: soft_A
+    lognormal: {d50: "1.0 mm", gsd: 1.3}
+    n_bins: 3
+    shape: {type: sphere}
+  B_ellipsoids:
+    material: soft_B
+    diameter: "2.0 mm"
+    shape: {type: sphere}

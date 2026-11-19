@@ -1,0 +1,55 @@
+# request.txt (2026-11-04) 분말 cond2(로그정규 d10 0.39 / d50 1.1 / d90 3.69 um, 0.3-11 um) x 가압 cond2-2(한 번에 200 MPa)
+# 고체량·밀도 x1e4·충전 조건은 req_c1_step.yaml 과 같음 (seed 같음, GPU 비결정성으로 충전은 조금씩 다름). 램프 100 MPa/ms.
+# req_c1 과 다른 점: 분말 c2, 바닥 20x20 um(사용자 결정, 2026-11-05), 고체량 99132 x 400/2500 = 15861 um^3 (같은 7.534 mg/cm^2)
+meta:
+    name: req_c2_200
+    description: "request cond2 분말 (20x20 um), 한 번에 200 MPa (밀도 x1e4)"
+    seed: 12515
+
+libraries:
+    {mat: ../mat_dscale, powder: ../powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05   # 0.1 → 0.05 (2026-11-05): 0.1 은 Crr 0 에서 150 MPa 이상 회전 떨림(200 MPa φ 0.692, v_rms 9.4 mm/s)
+
+composition:
+    powders:
+        LPSCl_req_c2: {mass_fraction: 1.0}
+    amount: {solid_volume: "15861 um^3"}   # 7.534 mg/cm^2 x 20x20 um / 1.9 g/cm^3
+
+domain:
+    shape: box
+    size: ["20 um", "20 um", "300 um"]   # 50x50 → 20x20 (사용자, 2026-11-05)
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}
+      until: {settled: {speed: "0.1 mm/s", window: "500 us"}}
+      max_time: "50 ms"
+      frames: {every: "1 ms"}
+      save: [clumps]
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}}
+    - name: load_200
+      wall: top
+      motion: {servo: "200 MPa", ramp: "2 ms"}
+      until: {all: [{pressure: ">= 198 MPa"}, {stable: true}]}
+    - {name: hold_200, wall: top, motion: {hold: "200 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}

@@ -1,0 +1,52 @@
+# 진단용: lib/run/run_example_200MPa_test_dscale.yaml 과 같고 step_fraction 0.05 (200 MPa 회전 v_rms 바닥 확인)
+meta:
+    name: um_dscale_qdt
+    description: "200MPa 제조 공정 예제 (밀도 x1e4)"
+    seed: 12515
+
+libraries:
+    {mat: ../../../lib/mat_dscale, powder: ../../../lib/powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05
+
+composition:
+    powders:
+        LPSCl_testlot_mono: {mass_fraction: 1.0}
+    amount: {n_particles: 500}
+
+domain:
+    shape: box
+    size: ["10 um", "10 um", "40 um"]
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2}  # 0.3 은 좁은 상자라 배치 실패
+      until: {stable: true}
+      max_time: "5 ms"
+      frames: {every: "500 us"}
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}}
+    - name: load
+      wall: top
+      motion: {servo: "200 MPa", ramp: "2 ms"}
+      until: {all: [{pressure: ">= 199 MPa"}, {stable: true}]}
+    - {name: hold, wall: top, motion: {hold: "200 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}

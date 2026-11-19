@@ -1,0 +1,31 @@
+# request.txt (2026-11-04) 분말 세 가지. 하한 0.3 um, 상한 11 um.
+# cond3 은 로그정규 맞춤 분포가 8.95 um 에서 끝나 상한을 8.95 um 로 (사용자 결정; 그 위 부피 사실상 0)
+version: 1
+powders:
+  LPSCl_req_c1:
+    material: LPSCl_C8
+    diameter: "1.1 um"
+    shape:
+        type: sphere
+
+  LPSCl_req_c2:
+    material: LPSCl_C8
+    lognormal:
+      {d10: "0.39 um", d50: "1.1 um", d90: "3.69 um"}
+    d_min: "0.3 um"
+    d_max: "11 um"
+    n_bins: 6
+    bin_mode: equal_volume
+    shape:
+        type: sphere
+
+  LPSCl_req_c3:
+    material: LPSCl_C8
+    lognormal:
+      {d10: "0.7 um", d50: "1.1 um", d90: "2.0 um"}
+    d_min: "0.3 um"
+    d_max: "8.95 um"
+    n_bins: 6
+    bin_mode: equal_volume
+    shape:
+        type: sphere

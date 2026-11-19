@@ -1,0 +1,6 @@
+# mm_lib/mat/soft.yaml 과 같고 Crr 만 0.3 (v_rms 바닥값이 구름 저항 부재 때문인지 보는 시험, 2026-11-02)
+version: 1
+materials:
+  soft_A: {density: "2.0 g/cm^3", E: "10 MPa", nu: 0.3, CoR: 0.3, mu: 0.3, Crr: 0.3}
+  soft_B: {density: "4.0 g/cm^3", E: "20 MPa", nu: 0.3, CoR: 0.3, mu: 0.3, Crr: 0.3}
+  steel:  {density: "7.9 g/cm^3", E: "200 MPa", nu: 0.3, CoR: 0.3, mu: 0.1, Crr: 0.3}

@@ -1,0 +1,5 @@
+# 금형·펀치. 값은 형식 확인용 예시값.
+version: 1
+materials:
+  die_wall: {density: "7.9 g/cm^3", E: "200 GPa", nu: 0.3, CoR: 0.3, mu: 0.1}
+  punch:    {density: "7.9 g/cm^3", E: "200 GPa", nu: 0.3, CoR: 0.3, mu: 0.1}

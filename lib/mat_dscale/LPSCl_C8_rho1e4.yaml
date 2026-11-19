@@ -1,0 +1,23 @@
+# LPSCl_C8.yaml 과 같고 LPSCl_C8 밀도만 x1e4 (밀도 스케일링 시험용: 시간 간격 x100).
+# 준정적 여부는 관성수로 확인. 200 MPa 에 비해 층 자중은 수 kPa 로 무시 가능.
+version: 1
+materials:
+    LPSCl_C8:
+        density: "19000 g/cm^3"
+        E: "33.13 GPa"
+        nu: 0.37
+        CoR: 0.3
+        mu: 0.3
+        Crr: 0.0     # 0.1 → 0 (2026-11-03): DEME 기본 구름 저항이 200 MPa 에서 회전 떨림을 만듦, 정규화 모델 전까지
+    SUS304:
+        density: "7.93 g/cm^3"
+        E: "200 GPa"
+        nu: 0.265
+        CoR: 0.3
+        mu: 0.3
+        Crr: 0.0     # 0.1 → 0 (2026-11-03): DEME 기본 구름 저항이 200 MPa 에서 회전 떨림을 만듦, 정규화 모델 전까지
+pairs:
+    "LPSCl_C8-LPSCl_C8":
+        mu: 0.3
+    "LPSCl_C8-SUS304":
+        mu: 0.3

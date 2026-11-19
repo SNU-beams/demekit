@@ -1,0 +1,53 @@
+# 확인용: run_example_200MPa_test.yaml 과 같고 amount 만 loading (2026-11-03)
+meta:
+    name: um_loading_check
+    description: "200MPa 제조 공정 예제 (실제 물성)"
+    seed: 12515
+
+libraries:
+    {mat: ../../../lib/mat, powder: ../../../lib/powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05   # 0.1 → 0.05 (2026-11-03): Crr 0 이후 검증은 0.05 로만 함
+
+composition:
+    powders:
+        LPSCl_testlot_mono: {mass_fraction: 1.0}
+    amount: {loading: "0.662 mg/cm^2"}
+
+domain:
+    shape: box
+    size: ["10 um", "10 um", "40 um"]
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "0.5 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "200 us"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}  # 0.25·0.3 은 배치 실패; 주입 0.05 m/s 는 2026-11-03 충전 비교
+      until: {stable: true}
+      stable: {vrms: auto}  # 충전만 auto(1.1 um: 0.033 mm/s); 가압은 defaults 1 mm/s (2026-11-03)
+      max_time: "5 ms"
+      frames: {every: "50 us"}
+    - {name: approach, wall: top, motion: {velocity: "-0.1 m/s"}, until: {contact: true}}
+    - name: load
+      wall: top
+      motion: {servo: "200 MPa", ramp: "20 us"}
+      until: {all: [{pressure: ">= 199 MPa"}, {stable: true}]}
+    - {name: hold, wall: top, motion: {hold: "200 MPa"}, until: {time: "10 us"}, save: [clumps, contacts, walls]}

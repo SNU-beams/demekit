@@ -1,0 +1,14 @@
+# lib/powder/LPSCl_testlotA.yaml 의 LPSCl_testlot_lognormal 사본 (2026-11-04 저장 시험용).
+# 고친 것: nbins → n_bins, d_max 11 → 5 um (분포 범위 ~8.95 um 밖이라 오류; 10 um 상자에도 큼)
+version: 1
+powders:
+  LPSCl_poly_test:
+    material: LPSCl_C8
+    lognormal:
+      {d10: "0.7 um", d50: "1.1 um", d90: "2.0 um"}
+    d_min: "0.3 um"
+    d_max: "5 um"
+    n_bins: 6
+    bin_mode: equal_volume
+    shape:
+        type: sphere

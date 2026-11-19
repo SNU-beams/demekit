@@ -1,0 +1,22 @@
+# 진단용: lib/mat_dscale/LPSCl_C8_rho1e4.yaml 과 같고 mu 만 0 (200 MPa 회전 v_rms 바닥: 접선 마찰이 원인인지)
+version: 1
+materials:
+    LPSCl_C8:
+        density: "19000 g/cm^3"
+        E: "33.13 GPa"
+        nu: 0.37
+        CoR: 0.3
+        mu: 0.0
+        Crr: 0.1
+    SUS304:
+        density: "7.93 g/cm^3"
+        E: "200 GPa"
+        nu: 0.265
+        CoR: 0.3
+        mu: 0.0
+        Crr: 0.1
+pairs:
+    "LPSCl_C8-LPSCl_C8":
+        mu: 0.0
+    "LPSCl_C8-SUS304":
+        mu: 0.0

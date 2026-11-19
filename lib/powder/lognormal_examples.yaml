@@ -1,0 +1,19 @@
+# PSA 표 대신 로그정규 분포로 입도를 주는 예시. psa 와 lognormal 중 하나만 쓴다.
+#   d50 + gsd           : 중앙값과 기하표준편차(> 1)
+#   d10/d50/d90 중 2~3개: 로그정규를 최소제곱으로 맞춤 (안 맞으면 경고)
+#   basis               : volume(레이저 회절, 기본) | number
+# d_min/d_max 를 생략하면 중앙값 기준 ±3σ (부피 99.7%) 범위를 씀.
+version: 1
+powders:
+  LPSCl_lognormal:
+    material: LPSCl
+    lognormal: {d50: "3 um", gsd: 1.6}
+    n_bins: 8
+    shape: {type: sphere}
+  NCM811_d10d50d90:
+    material: NCM811
+    lognormal: {d10: "3.45 um", d50: "6.26 um", d90: "10.4 um"}
+    d_min: "1.5 um"
+    d_max: "16.4 um"
+    n_bins: 8
+    shape: {type: sphere}

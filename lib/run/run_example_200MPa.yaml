@@ -1,0 +1,43 @@
+meta:
+    name: run_example_200MPa
+    description: "200MPa 제조 공정 예제"
+    seed: 12515
+
+libraries:
+    {mat: ../mat, powder: ../powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: "0.1 us"
+
+composition:
+    powders:
+        LPSCl_testlotA: {mass_fraction: 1.0}
+    amount: {n_particles: 500}
+
+domain:
+    shape: box
+    size: ["100 um", "100 um", "300 um"]
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "0.5 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "3 s"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill:
+        powders: all
+        until: {stable: true}

@@ -1,0 +1,10 @@
+# 양극 활물질. 값은 형식 확인용 예시값이며 실제 물성이 아님.
+version: 1
+materials:
+  NCM811:
+    density: "4.8 g/cm^3"
+    E: "150 GPa"
+    nu: 0.3
+    CoR: 0.3
+    mu: 0.3
+    source: "예시값 - 문헌값으로 교체 필요"

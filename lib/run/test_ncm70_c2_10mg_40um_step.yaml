@@ -1,0 +1,76 @@
+# 사용자 요청 2026-11-10: 양극 복합체 NCM811 : LPSCl(cond2) = 70 : 30 wt%, 복합체 전체 10 mg/cm^2, 40x40 um, 일축 단계 가압 (test_ncm70_c2_15mg_step 에서 바닥·로딩만 바꿈).
+# NCM811: psa/PSA_NCM811.txt, bin 10 개, 1.5-16.4 um (powder/NCM811_req.yaml: NCM811_req10), 물성은 예시값 (사용자 결정, mat_dscale/NCM811_rho1e4.yaml).
+# LPSCl: cond2 (로그정규 d10 0.39 / d50 1.1 / d90 3.69 um, 0.3-11 um), req_c2 와 같음.
+# 고체량 (실제 밀도 기준): 10 mg/cm^2 x 1.6e-5 cm^2 = 1.6e-4 mg → NCM 1.12e-4 mg / 4.8 g/cm^3 = 23333 um^3,
+#                          LPSCl 4.8e-5 mg / 1.9 g/cm^3 = 25263 um^3, 합 48596 um^3 (NCM 부피 분율 48%).
+# 밀도는 두 재료 모두 x1e4 라 질량비 70:30 그대로. 가압·충전·접근·시간 간격·seed 는 req_c2_step 과 같음
+# (윗벽 서보 50 → 100 → 150 → 200 MPa, 램프 100 MPa/ms, 각 1 ms 유지, 옆벽 고정).
+# 40x40 um: NCM 최대 bin(대표 11.7 um)이 폭의 약 30%, 압분 후 층 약 45 um 로 폭의 1.1 배라 벽 마찰 손실이 20x20 보다 작음.
+meta:
+    name: test_ncm70_c2_10mg_40um_step
+    description: "NCM811(bin 10) : LPSCl cond2 = 70:30 wt%, 10 mg/cm^2, 40x40 um, 단계 가압 50/100/150/200 MPa (밀도 x1e4)"
+    seed: 12515
+
+libraries:
+    {mat: ../mat_dscale, powder: ../powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05
+
+composition:
+    powders:
+        NCM811_req10: {mass_fraction: 0.7}
+        LPSCl_req_c2: {mass_fraction: 0.3}
+    amount: {solid_volume: "48596 um^3"}   # 10 mg/cm^2 x 40x40 um, 실제 밀도 4.8 / 1.9 g/cm^3
+
+domain:
+    shape: box
+    size: ["40 um", "40 um", "300 um"]   # 성긴 충전(0.2) 높이 약 152 um
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}
+      until: {settled: {speed: "0.1 mm/s", window: "500 us"}}
+      max_time: "50 ms"
+      frames: {every: "1 ms"}
+      save: [clumps]
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}}
+    - name: load_050
+      wall: top
+      motion: {servo: "50 MPa", ramp: "0.5 ms"}
+      until: {all: [{pressure: ">= 49.5 MPa"}, {stable: true}]}
+    - {name: hold_050, wall: top, motion: {hold: "50 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}
+    - name: load_100
+      wall: top
+      motion: {servo: "100 MPa", ramp: "0.5 ms"}
+      until: {all: [{pressure: ">= 99 MPa"}, {stable: true}]}
+    - {name: hold_100, wall: top, motion: {hold: "100 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}
+    - name: load_150
+      wall: top
+      motion: {servo: "150 MPa", ramp: "0.5 ms"}
+      until: {all: [{pressure: ">= 148.5 MPa"}, {stable: true}]}
+    - {name: hold_150, wall: top, motion: {hold: "150 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}
+    - name: load_200
+      wall: top
+      motion: {servo: "200 MPa", ramp: "0.5 ms"}
+      until: {all: [{pressure: ">= 198 MPa"}, {stable: true}]}
+    - {name: hold_200, wall: top, motion: {hold: "200 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}

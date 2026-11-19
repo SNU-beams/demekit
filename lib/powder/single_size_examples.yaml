@@ -1,0 +1,12 @@
+# 단분산(지름 하나 100%) 예시. psa / lognormal / diameter 중 하나만 쓴다.
+# diameter 에는 n_bins, bin_mode, d_min, d_max, cut_warn 을 쓰지 않는다(구간 1개).
+version: 1
+powders:
+  NCM811_mono5:
+    material: NCM811
+    diameter: "5 um"
+    shape: {type: sphere}
+  LPSCl_mono2:
+    material: LPSCl
+    diameter: "2 um"
+    shape: {type: sphere}

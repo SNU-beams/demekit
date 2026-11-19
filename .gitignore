@@ -1,0 +1,13 @@
+# Python caches
+__pycache__/
+*.pyc
+
+# Run outputs, if a run is ever pointed inside this folder (normal output goes to ~/deme-work)
+output/
+*.vtk
+*.vtu
+*.nsys-rep
+*.sqlite
+
+# Notebook checkpoints
+.ipynb_checkpoints/

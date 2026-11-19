@@ -1,0 +1,23 @@
+# 형상 예시. shape.type: sphere | clump | mesh
+#   clump: source 에 file (CSV x,y,z,r) 또는 ellipsoid {aspect} + n_spheres
+#   mesh : source 에 file (OBJ/STL, 닫힌 면) 또는 random_convex {n_vertices, aspect}
+#   max_shapes: random_convex 로 만들 서로 다른 모양 수
+#   pick: random | cycle (구간마다 모양 하나) | all (구간마다 모든 모양에 개수를 나눔)
+# 크기는 모두 부피 등가 지름 = 구간 대표지름이 되도록 자동 배율.
+version: 1
+powders:
+  NCM811_ellipsoid:
+    material: NCM811
+    lognormal: {d50: "6 um", gsd: 1.4}
+    n_bins: 3
+    shape:
+      type: clump
+      source: {ellipsoid: {aspect: [1.6, 1, 1]}, n_spheres: 5}
+  NCM811_polyhedra:
+    material: NCM811
+    diameter: "6 um"
+    shape:
+      type: mesh
+      source: {random_convex: {n_vertices: 12}}
+      max_shapes: 3
+      pick: all

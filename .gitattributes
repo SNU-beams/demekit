@@ -1,0 +1,2 @@
+# Text is LF everywhere (repository, Windows checkout, WSL, GPU server): this folder is also run from WSL.
+* text=auto eol=lf

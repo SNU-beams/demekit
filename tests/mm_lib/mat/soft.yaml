@@ -1,0 +1,6 @@
+# 구동부 시험용 무른 재료 (mm 크기, 실제 물성 아님)
+version: 1
+materials:
+  soft_A: {density: "2.0 g/cm^3", E: "10 MPa", nu: 0.3, CoR: 0.3, mu: 0.3}
+  soft_B: {density: "4.0 g/cm^3", E: "20 MPa", nu: 0.3, CoR: 0.3, mu: 0.3}
+  steel:  {density: "7.9 g/cm^3", E: "200 MPa", nu: 0.3, CoR: 0.3, mu: 0.1}

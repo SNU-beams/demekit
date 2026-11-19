@@ -1,0 +1,10 @@
+version: 1
+powders:
+  NCM811_lotA:
+    material: NCM811
+    psa: {file: psa/PSA_NCM811.txt, format: malvern_volume_in, basis: volume, average: true}
+    d_min: "1.5 um"
+    d_max: "16.4 um"
+    n_bins: 8
+    bin_mode: equal_volume
+    shape: {type: sphere}

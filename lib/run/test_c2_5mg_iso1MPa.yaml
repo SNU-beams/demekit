@@ -1,0 +1,64 @@
+# 시험 (사용자 요청 2026-11-09): 분말 cond2(로그정규 d10 0.39 / d50 1.1 / d90 3.69 um, 0.3-11 um), 5 mg/cm^2, 등방 1 MPa.
+# 5 mg/cm^2 → 20x20 um 바닥에 고체 10526 um^3 (5e-3 g/cm^2 x 4e-6 cm^2 / 1.9 g/cm^3; req_c2 15861 x 5/7.534).
+# 등방: 윗벽과 옆벽 4면을 같은 1 MPa 서보로 함께 누름. 바닥은 고정이라 윗벽의 반력을 받음
+#       (자중은 밀도 x1e4 에서도 약 3 kPa, 1 MPa 의 0.3%).
+# 나머지(밀도 x1e4, step 0.05, hertz, 충전·접근, seed)는 req_c2_step 과 같음. 옆벽 서보를 실제로 쓰는 첫 런.
+# 램프 0.1 ms = 10 MPa/ms (req_c2 의 100 MPa/ms 보다 느림; 1 MPa 라 램프가 청크 50 us 보다 짧아지지 않게).
+meta:
+    name: test_c2_5mg_iso1MPa
+    description: "cond2 분말 (20x20 um, 5 mg/cm^2), 등방 1 MPa 시험 (밀도 x1e4)"
+    seed: 12515
+
+libraries:
+    {mat: ../mat_dscale, powder: ../powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05
+
+composition:
+    powders:
+        LPSCl_req_c2: {mass_fraction: 1.0}
+    amount: {solid_volume: "10526 um^3"}   # 5 mg/cm^2 x 20x20 um / 1.9 g/cm^3
+
+domain:
+    shape: box
+    size: ["20 um", "20 um", "300 um"]
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: servo, at: sides,  material: SUS304, measure: true}   # 4면이 한 그룹으로 같은 압력
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}
+      until: {settled: {speed: "0.1 mm/s", window: "500 us"}}
+      max_time: "50 ms"
+      frames: {every: "1 ms"}
+      save: [clumps]
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}}
+    - name: iso_load
+      motions:
+          top:   {servo: "1 MPa", ramp: "0.1 ms"}
+          sides: {servo: "1 MPa", ramp: "0.1 ms"}
+      until: {all: [{pressure: ">= 0.99 MPa"}, {stable: true}]}   # 두 벽 모두
+    - name: iso_hold
+      motions:
+          top:   {hold: "1 MPa"}
+          sides: {hold: "1 MPa"}
+      until: {time: "1 ms"}
+      save: [clumps, contacts, walls]

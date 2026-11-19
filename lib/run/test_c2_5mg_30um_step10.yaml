@@ -1,0 +1,72 @@
+# 시험 (사용자 요청 2026-11-18): 분말 cond2, 5 mg/cm^2, 바닥 30x30 um, 충전 후 일축 10 → 100 MPa (10 MPa 간격) 단계 가압, 단계마다 유지.
+# 5 mg/cm^2 → 30x30 um 바닥에 고체 23684 um^3 (5e-3 g/cm^2 x 9e-6 cm^2 / 1.9 g/cm^3; test_c2_5mg_iso1MPa 10526 x 900/400).
+# 가압 방식은 req_c2_step / test_c2_step440 과 같음: 옆벽 고정, 윗벽 서보, 바닥 고정.
+# 램프는 단계마다 0.1 ms = 100 MPa/ms (req_c2_step 과 같은 속도); 도달 조건은 목표의 99% + 안정, 단계마다 1 ms 유지.
+# 나머지(밀도 x1e4, step 0.05, 충전·접근, seed)는 test_c2_5mg_iso1MPa 와 같음.
+meta:
+    name: test_c2_5mg_30um_step10
+    description: "cond2 분말 (30x30 um, 5 mg/cm^2), 일축 10-100 MPa 10 MPa 간격 단계 가압 (밀도 x1e4)"
+    seed: 12515
+
+libraries:
+    {mat: ../mat_dscale, powder: ../powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05
+
+composition:
+    powders:
+        LPSCl_req_c2: {mass_fraction: 1.0}
+    amount: {solid_volume: "23684 um^3"}   # 5 mg/cm^2 x 30x30 um / 1.9 g/cm^3
+
+domain:
+    shape: box
+    size: ["30 um", "30 um", "300 um"]
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}
+      until: {settled: {speed: "0.1 mm/s", window: "500 us"}}
+      max_time: "50 ms"
+      frames: {every: "1 ms"}
+      save: [clumps]
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}}
+    - {name: load_010, wall: top, motion: {servo: "10 MPa", ramp: "0.1 ms"}, until: {all: [{pressure: ">= 9.9 MPa"}, {stable: true}]}}
+    - {name: hold_010, wall: top, motion: {hold: "10 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}
+    - {name: load_020, wall: top, motion: {servo: "20 MPa", ramp: "0.1 ms"}, until: {all: [{pressure: ">= 19.8 MPa"}, {stable: true}]}}
+    - {name: hold_020, wall: top, motion: {hold: "20 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}
+    - {name: load_030, wall: top, motion: {servo: "30 MPa", ramp: "0.1 ms"}, until: {all: [{pressure: ">= 29.7 MPa"}, {stable: true}]}}
+    - {name: hold_030, wall: top, motion: {hold: "30 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}
+    - {name: load_040, wall: top, motion: {servo: "40 MPa", ramp: "0.1 ms"}, until: {all: [{pressure: ">= 39.6 MPa"}, {stable: true}]}}
+    - {name: hold_040, wall: top, motion: {hold: "40 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}
+    - {name: load_050, wall: top, motion: {servo: "50 MPa", ramp: "0.1 ms"}, until: {all: [{pressure: ">= 49.5 MPa"}, {stable: true}]}}
+    - {name: hold_050, wall: top, motion: {hold: "50 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}
+    - {name: load_060, wall: top, motion: {servo: "60 MPa", ramp: "0.1 ms"}, until: {all: [{pressure: ">= 59.4 MPa"}, {stable: true}]}}
+    - {name: hold_060, wall: top, motion: {hold: "60 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}
+    - {name: load_070, wall: top, motion: {servo: "70 MPa", ramp: "0.1 ms"}, until: {all: [{pressure: ">= 69.3 MPa"}, {stable: true}]}}
+    - {name: hold_070, wall: top, motion: {hold: "70 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}
+    - {name: load_080, wall: top, motion: {servo: "80 MPa", ramp: "0.1 ms"}, until: {all: [{pressure: ">= 79.2 MPa"}, {stable: true}]}}
+    - {name: hold_080, wall: top, motion: {hold: "80 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}
+    - {name: load_090, wall: top, motion: {servo: "90 MPa", ramp: "0.1 ms"}, until: {all: [{pressure: ">= 89.1 MPa"}, {stable: true}]}}
+    - {name: hold_090, wall: top, motion: {hold: "90 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}
+    - {name: load_100, wall: top, motion: {servo: "100 MPa", ramp: "0.1 ms"}, until: {all: [{pressure: ">= 99 MPa"}, {stable: true}]}}
+    - {name: hold_100, wall: top, motion: {hold: "100 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}

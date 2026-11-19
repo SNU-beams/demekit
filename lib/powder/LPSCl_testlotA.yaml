@@ -1,0 +1,19 @@
+
+version: 1
+powders:
+  LPSCl_testlot_mono:
+    material: LPSCl_C8
+    diameter: "1.1 um"
+    shape:
+        type: sphere
+
+  LPSCl_testlot_lognormal:
+    material: LPSCl_C8
+    lognormal:
+      {d10: "0.7 um", d50: "1.1 um", d90: "2.0 um"}
+    d_min: "0.3 um"
+    d_max: "11 um"
+    nbins: 6
+    bin_mode: equal_volume
+    shape:
+        type: sphere

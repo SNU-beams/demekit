@@ -1,0 +1,10 @@
+# 황화물 고체전해질. 값은 형식 확인용 예시값이며 실제 물성이 아님.
+version: 1
+materials:
+  LPSCl:
+    density: "1.9 g/cm^3"
+    E: "25 GPa"
+    nu: 0.3
+    CoR: 0.3
+    mu: 0.3
+    source: "예시값 - 문헌값으로 교체 필요"

@@ -1,0 +1,18 @@
+# lib/mat/NCM811.yaml 과 같고 밀도만 x1e4 (LPSCl_C8_rho1e4.yaml 과 같은 밀도 스케일링). 사용자 2026-11-10: 예시값 그대로 사용.
+# 주의: 원본 값은 형식 확인용 예시값이며 실제 물성이 아님 (E 150 GPa, nu 0.3).
+# Crr 0: LPSCl_C8_rho1e4.yaml 과 같은 이유 (DEME 기본 구름 저항이 고압에서 회전 떨림을 만듦).
+version: 1
+materials:
+    NCM811:
+        density: "48000 g/cm^3"
+        E: "150 GPa"
+        nu: 0.3
+        CoR: 0.3
+        mu: 0.3
+        Crr: 0.0
+        source: "lib/mat/NCM811.yaml 예시값, 밀도 x1e4"
+pairs:
+    "NCM811-LPSCl_C8":
+        mu: 0.3
+    "NCM811-SUS304":
+        mu: 0.3

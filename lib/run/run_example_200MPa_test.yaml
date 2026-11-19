@@ -1,0 +1,57 @@
+# run_example_200MPa.yaml 의 사본 (원본은 그대로). 실제 물성, 200 MPa 가압·유지만.
+# 원본에서 바꾼 것: 분말 이름(LPSCl_testlotA → LPSCl_testlot_mono), fill.until 을 단계 수준으로,
+# 상자 100x100x300 um → 10x10x40 um (500개가 5~6층), step_size 0.1 us → auto x 0.1 (2026-11-02 v_rms 시험),
+# 접근·가압·유지 단계 추가
+meta:
+    name: run_example_200MPa_test
+    description: "200MPa 제조 공정 예제 (실제 물성)"
+    seed: 12515
+
+libraries:
+    {mat: ../mat, powder: ../powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05   # 0.1 → 0.05 (2026-11-03): Crr 0 이후 검증은 0.05 로만 함
+
+composition:
+    powders:
+        LPSCl_testlot_mono: {mass_fraction: 1.0}
+    amount: {n_particles: 500}
+
+domain:
+    shape: box
+    size: ["10 um", "10 um", "40 um"]
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "0.5 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "200 us"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}  # 0.25·0.3 은 배치 실패; 주입 0.05 m/s 는 2026-11-03 충전 비교
+      # 층 윗면이 50 us 동안 접근 속도(0.1 m/s)의 1% 보다 느리게 움직이면 종료 (2026-11-04; 이전: stable vrms auto
+      # 0.033 mm/s 는 접촉 떨림 때문에 3 ms 넘게 통과 못 함)
+      until: {settled: {speed: "1 mm/s", window: "50 us"}}
+      max_time: "5 ms"
+      frames: {every: "50 us"}
+    - {name: approach, wall: top, motion: {velocity: "-0.1 m/s"}, until: {contact: true}}
+    - name: load
+      wall: top
+      motion: {servo: "200 MPa", ramp: "20 us"}
+      until: {all: [{pressure: ">= 199 MPa"}, {stable: true}]}
+    - {name: hold, wall: top, motion: {hold: "200 MPa"}, until: {time: "10 us"}, save: [clumps, contacts, walls]}

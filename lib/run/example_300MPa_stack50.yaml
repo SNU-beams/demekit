@@ -1,0 +1,59 @@
+# 형식 확인용 예시. LPSCl PSA 파일이 생기면 lib/powder 에 분말을 정의하고 composition 에 추가.
+meta:
+  name: example_300MPa_stack50
+  description: "제조 300 MPa, 스택 50 MPa, 정변위 유지"
+  seed: 759
+
+# 생략하면 이 파일 폴더의 상위(lib)에서 mat/, powder/ 를 찾음
+libraries: {mat: ../mat, powder: ../powder}
+
+output:
+  dir: ~/deme-work/assb/{meta.name}
+
+solver:
+  device: 0
+  max_velocity: "1 m/s"
+  error_out_velocity: "10 m/s"
+
+composition:
+  powders:
+    NCM811_lotA: {mass_fraction: 1.0}
+  amount: {n_particles: 50000}
+
+domain: {shape: box, size: ["100 um", "100 um", "300 um"], origin: bottom_center}
+
+walls:
+  bottom: {type: fixed, at: bottom, material: punch, measure: true}
+  sides:  {type: fixed, at: sides,  material: die_wall, measure: true}
+  top:    {type: servo, at: top,    material: punch, measure: true, start: above_bed}
+
+defaults:
+  chunk_time: "0.5 us"
+  max_speed: "1 m/s"
+  inertial_number_max: 1.0e-3
+  stable: {vrms: "1 mm/s", checks: 10}
+  max_time: "200 us"
+  on_timeout: warn
+
+stages:
+  - {name: fill, fill: {powders: all}, until: {stable: true}}
+  - {name: approach, wall: top, motion: {velocity: "-0.5 m/s"}, until: {contact: true}}
+  - name: load_fab
+    wall: top
+    motion: {servo: "300 MPa", ramp: "20 us"}
+    until: {all: [{pressure: ">= 300 MPa"}, {stable: true}]}
+  - {name: hold_fab, wall: top, motion: {hold: "300 MPa"}, until: {time: "20 us"}}
+  - name: unload
+    wall: top
+    motion: {servo: "0.1 MPa", ramp: "20 us"}
+    until: {all: [{pressure: "<= 0.1 MPa"}, {stable: true}]}
+    save: [clumps, contacts, walls]
+  - name: stack
+    wall: top
+    motion: {servo: "50 MPa", ramp: "10 us"}
+    until: {all: [{pressure: ">= 50 MPa"}, {stable: true}]}
+  - name: stack_hold
+    wall: top
+    motion: {fixed: true}
+    until: {stable: true}
+    save: [clumps, contacts, walls]

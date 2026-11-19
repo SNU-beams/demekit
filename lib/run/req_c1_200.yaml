@@ -1,0 +1,54 @@
+# request.txt (2026-11-04) 분말 cond1(1.1 um 단분산) x 가압 cond2-2(한 번에 200 MPa)
+# 고체량·밀도 x1e4·충전 조건은 req_c1_step.yaml 과 같음 (seed 같음, GPU 비결정성으로 충전은 조금씩 다름). 램프 100 MPa/ms.
+meta:
+    name: req_c1_200
+    description: "request cond1 분말, 한 번에 200 MPa (밀도 x1e4)"
+    seed: 12515
+
+libraries:
+    {mat: ../mat_dscale, powder: ../powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05   # 0.1 → 0.05 (2026-11-05): 0.1 은 Crr 0 에서 150 MPa 이상 회전 떨림(200 MPa φ 0.692, v_rms 9.4 mm/s)
+
+composition:
+    powders:
+        LPSCl_req_c1: {mass_fraction: 1.0}
+    amount: {solid_volume: "99132 um^3"}
+
+domain:
+    shape: box
+    size: ["50 um", "50 um", "300 um"]
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}
+      until: {settled: {speed: "0.1 mm/s", window: "500 us"}}
+      max_time: "50 ms"
+      frames: {every: "1 ms"}
+      save: [clumps]
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}}
+    - name: load_200
+      wall: top
+      motion: {servo: "200 MPa", ramp: "2 ms"}
+      until: {all: [{pressure: ">= 198 MPa"}, {stable: true}]}
+    - {name: hold_200, wall: top, motion: {hold: "200 MPa"}, until: {time: "1 ms"}, save: [clumps, contacts, walls]}
