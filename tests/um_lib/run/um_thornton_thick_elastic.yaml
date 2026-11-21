@@ -1,0 +1,61 @@
+# Thornton 비교, 두꺼운 층 (2026-11-20): um_thornton_thick_hertz 와 같고 contact_model thornton, py 없음 → hertz 와 같아야 함.
+# 짝: um_thornton_thick_hertz (기준), um_thornton_thick_py1GPa (thornton, py 1 GPa 시험값)
+meta:
+    name: um_thornton_thick_elastic
+    description: "Thornton 비교(두꺼운 층): thornton py 없음, 50 MPa 후 하중 제거 (밀도 x1e4)"
+    seed: 12515
+
+libraries:
+    {mat: ../mat, powder: ../powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05
+    integrator: centered_difference
+    contact_model: thornton
+
+composition:
+    powders:
+        LPSCl_poly_test: {mass_fraction: 1.0}
+    amount: {n_particles: 1200}
+
+domain:
+    shape: box
+    size: ["10 um", "10 um", "40 um"]
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}
+      until: {settled: {speed: "1 mm/s", window: "500 us"}}
+      max_time: "5 ms"
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}}
+    - name: load
+      wall: top
+      motion: {servo: "50 MPa", ramp: "0.2 ms"}
+      until: {pressure: ">= 49.5 MPa"}
+      max_time: "2 ms"
+    - {name: hold, wall: top, motion: {hold: "50 MPa"}, until: {time: "0.2 ms"}, save: [clumps, contacts, walls]}
+    - name: unload
+      wall: top
+      motion: {servo: "0.1 MPa", ramp: "50 us"}
+      until: {all: [{pressure: "<= 0.1 MPa"}, {stable: true}]}
+      max_time: "2 ms"
+      save: [clumps, walls]

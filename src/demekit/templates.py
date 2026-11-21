@@ -156,8 +156,12 @@ def _preview(templates, path):
     plt.close(fig)
 
 
-def load_materials(solver, resolved, units=SI):
-    """DEME materials for every powder and wall material, plus the library pair values. ``units``: DemeUnits."""
+ELASTIC_PY = 1e15   # plastic_py of a material without plastic: DEME_HUGE_FLOAT, which thornton.cu reads as "never yields"
+
+
+def load_materials(solver, resolved, units=SI, plastic=False):
+    """DEME materials for every powder and wall material, plus the library pair values. ``units``: DemeUnits.
+    ``plastic``: also give each material ``plastic_py`` (contact model thornton), ELASTIC_PY when it has no plastic."""
     mats = {}
 
     def add(m, fallback):
@@ -165,6 +169,8 @@ def load_materials(solver, resolved, units=SI):
         if key not in mats:
             props = {k: m[k] for k in ("E", "nu", "CoR", "mu", "Crr")}
             props["E"] = units.to_deme(props["E"], "pressure")
+            if plastic:
+                props["plastic_py"] = units.to_deme(m["plastic"]["py"], "pressure") if "plastic" in m else ELASTIC_PY
             mats[key] = solver.LoadMaterial(props)
         return key
 

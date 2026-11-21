@@ -185,7 +185,9 @@ MATERIAL = {
     "CoR": F("dimensionless", True),
     "mu": F("dimensionless", True),
     "Crr": F("dimensionless", default=0.0),
-    "plastic": F("any"),  # keys fixed once the contact law is decided
+    # contact plasticity, used by solver.contact_model thornton (2026-11-20): py = limiting contact pressure (Thornton
+    # 1997); a material without plastic stays elastic, and a pair yields at the smaller py of its two materials
+    "plastic": F(_sub({"py": F("pressure", True)})),
     "source": F("str"),
     "notes": F("str"),
 }
@@ -573,8 +575,10 @@ RUN = {
         "integrator": _choice("centered_difference", "extended_taylor", "forward_euler",
                               default="centered_difference"),
         # contact force model: hertz = DEME's Hertz-Mindlin with the Hertz contact radius sqrt(R* delta)
-        # (force_models/hertz_rstar.cu); deme = DEME's own, sqrt(2) stiffer for equal spheres and walls
-        "contact_model": _choice("hertz", "deme", default="hertz"),
+        # (force_models/hertz_rstar.cu); deme = DEME's own, sqrt(2) stiffer for equal spheres and walls;
+        # thornton = hertz plus Thornton's elastic-perfectly plastic normal law with the materials' plastic.py
+        # (force_models/thornton.cu)
+        "contact_model": _choice("hertz", "deme", "thornton", default="hertz"),
         "max_velocity": F("velocity"),
         "error_out_velocity": F("velocity"),
     }), True),
@@ -1029,6 +1033,19 @@ def load_run(path):
     used = {m["name"] for m in [p["material"] for p in powders.values()] + [w["material"] for w in walls.values()]
             if m and m["name"]}
     pairs = _pairs(check, mlib, used)
+
+    mats = [(f"composition.powders.{n}", p["material"]) for n, p in powders.items()] + \
+           [(f"walls.{n}", w["material"]) for n, w in walls.items()]
+    plastic = [where for where, m in mats if m and "plastic" in m]
+    for where, m in mats:
+        if m and m.get("plastic", {}).get("py", 1.0) <= 0:
+            check.error(f"{where}.material.plastic.py", "must be positive")
+    if solver.get("contact_model") == "thornton" and not plastic:
+        check.warn("solver.contact_model", "thornton, but no material has plastic.py: every contact stays elastic "
+                                           "(same as hertz)")
+    elif solver.get("contact_model") != "thornton" and plastic:
+        check.warn("solver.contact_model", f"{solver.get('contact_model')} ignores plastic.py of "
+                                           f"{', '.join(plastic)}; use thornton for plasticity")
 
     if check.errors:
         raise ConfigError(check.errors, check.warnings)

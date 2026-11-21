@@ -27,7 +27,7 @@ CSV_COLUMNS = {
     "X": "length", "Y": "length", "Z": "length", "r": "length",
     "absv": "velocity",
     "f_x": "force", "f_y": "force", "f_z": "force",
-    "delta_tan_x": "length", "delta_tan_y": "length", "delta_tan_z": "length",
+    "delta_tan_x": "length", "delta_tan_y": "length", "delta_tan_z": "length", "delta_max": "length",
     "delta_time": "time",
 }
 # point arrays of DEME's sphere VTK (DEMDynamicThread::writeSpheresAsVtkFromHost); angular ones are not output

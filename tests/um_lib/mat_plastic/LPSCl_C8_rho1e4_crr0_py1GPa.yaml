@@ -1,0 +1,24 @@
+# Thornton 시험용 (2026-11-20): tests/um_lib/mat/LPSCl_C8_rho1e4_crr0.yaml 과 같고 LPSCl_C8 에 plastic.py 만 추가.
+# py 1 GPa 는 시험값(실측 LPSCl 값 없음). SUS304 는 plastic 없음 = 탄성.
+version: 1
+materials:
+    LPSCl_C8:
+        density: "19000 g/cm^3"
+        E: "33.13 GPa"
+        nu: 0.37
+        CoR: 0.3
+        mu: 0.3
+        Crr: 0.0
+        plastic: {py: "1 GPa"}
+    SUS304:
+        density: "7.93 g/cm^3"
+        E: "200 GPa"
+        nu: 0.265
+        CoR: 0.3
+        mu: 0.3
+        Crr: 0.0
+pairs:
+    "LPSCl_C8-LPSCl_C8":
+        mu: 0.3
+    "LPSCl_C8-SUS304":
+        mu: 0.3

@@ -16,7 +16,9 @@ Output folder:
   run_log.txt         stage summaries and warnings
 
 Contact law: DEME's Hertz-Mindlin with the material E, nu, CoR, mu, Crr and, with solver.contact_model hertz (default),
-the Hertz contact radius sqrt(R* delta) instead of DEME's geometric one (force_models/hertz_rstar.cu). No plasticity yet.
+the Hertz contact radius sqrt(R* delta) instead of DEME's geometric one (force_models/hertz_rstar.cu). With
+contact_model thornton the same plus Thornton's elastic-perfectly plastic normal law, limiting contact pressure from the
+materials' plastic.py (force_models/thornton.cu; contact history delta_max).
 Units: everything here and in the output is SI; DEME itself runs in units sized to the particles (demekit.scaling).
 """
 
@@ -41,6 +43,10 @@ from .units import compare
 from .walls import WALL_FAMILY_BASE, WallGroup, face_area
 
 HERTZ_MODEL = Path(__file__).parent / "force_models" / "hertz_rstar.cu"
+THORNTON_MODEL = Path(__file__).parent / "force_models" / "thornton.cu"
+PLASTIC_HISTORY_NOTE = ("; contact model thornton: the plastic history delta_max starts from zero too, so each contact "
+                        "restarts on the plastic envelope at its current overlap (stiffer than before if it had been "
+                        "unloaded)")
 SMOOTHING = 5           # chunks in the moving average used by pressure conditions
 WALL_CLEARANCE = 0.05   # top wall starts this fraction of the largest particle diameter above the bed
 MAX_TRIES = 200         # random placement attempts per particle
@@ -193,13 +199,24 @@ class Run:
         solver.SetOutputFormat("CSV")
         if "mesh" in kinds:
             solver.SetMeshUniversalContact(True)
-        if s["contact_model"] == "hertz":
-            model = solver.DefineContactForceModel(HERTZ_MODEL.read_text(encoding="utf-8"))
-            model.SetMustHaveMatProp({"E", "nu", "CoR", "mu", "Crr"})
+        thornton = s["contact_model"] == "thornton"
+        if s["contact_model"] in ("hertz", "thornton"):
+            model = solver.DefineContactForceModel((THORNTON_MODEL if thornton else HERTZ_MODEL)
+                                                   .read_text(encoding="utf-8"))
+            model.SetMustHaveMatProp({"E", "nu", "CoR", "mu", "Crr"} | ({"plastic_py"} if thornton else set()))
             model.SetMustPairwiseMatProp({"CoR", "mu", "Crr"})
-            model.SetPerContactWildcards({"delta_time", "delta_tan_x", "delta_tan_y", "delta_tan_z"})
+            model.SetPerContactWildcards({"delta_time", "delta_tan_x", "delta_tan_y", "delta_tan_z"}
+                                         | ({"delta_max"} if thornton else set()))
         self.log(f"contact model {s['contact_model']}")
-        mats = load_materials(solver, r, u)
+        if thornton:
+            used = [p["material"] for p in r["composition"]["powders"].values()] + \
+                   [w["material"] for w in r["walls"].values()]
+            seen = {}
+            for m in used:
+                seen.setdefault(m["name"] or "inline", f"py {m['plastic']['py'] / 1e6:g} MPa" if "plastic" in m
+                                else "elastic")
+            self.log("  plastic: " + ", ".join(f"{k} {v}" for k, v in seen.items()))
+        mats = load_materials(solver, r, u, plastic=thornton)
 
         x, y, h = self.size
         margin = 2 * max(t.bounding_radius for t in self.templates)
@@ -329,7 +346,8 @@ class Run:
         self.resume_rows = lines[:k + 1]   # rows after the frame are dropped; the run writes them again
         self.next_frame, self.frame = t + every, self.resume + 1
         self.log(f"resumed from frame {self.resume:04d} at {t * 1e6:.2f} us in stage {name}; velocities, spins and "
-                 "contact history start from zero")
+                 "contact history start from zero"
+                 + (PLASTIC_HISTORY_NOTE if self.r["solver"]["contact_model"] == "thornton" else ""))
         return positions
 
     def restart_state(self):
@@ -374,7 +392,8 @@ class Run:
         self.frame = len(list((self.out / "frames").glob("spheres_*.csv")))
         self.next_frame = self.time
         self.log(f"restarting after stage {self.restart} at {self.time * 1e6:.2f} us from {csv.name} and {walls.name}; "
-                 "velocities, spins and contact history start from zero")
+                 "velocities, spins and contact history start from zero"
+                 + (PLASTIC_HISTORY_NOTE if self.r["solver"]["contact_model"] == "thornton" else ""))
         return positions
 
     def restore_walls(self):
