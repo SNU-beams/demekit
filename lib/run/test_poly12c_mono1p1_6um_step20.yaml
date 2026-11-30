@@ -1,0 +1,56 @@
+# 사용자 요청 2026-11-29: 꼭짓점 12개 볼록 다면체, 단분산 1.1 um, LPSCl E 33.13 GPa(재료 원래 값), 충전 후 20 → 100 MPa.
+# 메쉬 시험(test_poly12_mono1p1_6um_step20_check)은 DEME 메쉬끼리 접촉이 에너지를 만들어 실패(2026-11-30 진단) →
+# 사용자 결정 2026-11-30: 같은 다면체를 내접구 10개 클럼프로 (lib/powder/LPSCl_poly.yaml 의 LPSCl_mono1p1_poly12c).
+# 이 파일 = 작은 시험: 바닥 6x6 um (본 런 30x30 um 의 1/25), 7 mg/cm^2 → 고체 1326.3 um^3, 충전 + 20 MPa 까지만.
+# 시간 간격: auto (0.05 x 가장 작은 구의 Rayleigh 시간) = 1.458e-9 s, 구형 런 1.761e-9 s 의 0.83배. 클럼프 충돌 시험에서
+# 1.761e-9 s 와 그 1/4 의 결과가 같았음(32쌍 KE 비 중앙값 0.185 vs 0.184, 에너지 증가 0).
+# 초기 배치는 외접구 기준: 클럼프 외접 반지름이 부피 등가의 약 1.4~1.6배 → loose_fraction 0.2 에 509 um (--check), 상자 600 um.
+meta:
+    name: test_poly12c_mono1p1_6um_step20
+    description: "볼록 다면체(꼭짓점 12)를 내접구 10개 클럼프로, 단분산 1.1 um LPSCl, 6x6 um 7 mg/cm^2, 충전 + 20 MPa 시험 (밀도 x1e4)"
+    seed: 12515
+
+libraries:
+    {mat: ../mat_dscale, powder: ../powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05
+
+composition:
+    powders:
+        LPSCl_mono1p1_poly12c: {mass_fraction: 1.0}
+    amount: {solid_volume: "1326.3 um^3"}   # 7 mg/cm^2 x 6x6 um / 1.9 g/cm^3
+
+domain:
+    shape: box
+    size: ["6 um", "6 um", "600 um"]
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}
+      until: {settled: {speed: "0.1 mm/s", window: "500 us"}}
+      max_time: "50 ms"
+      frames: {every: "1 ms"}
+      save: [clumps]
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}}
+    - {name: load_020, wall: top, motion: {servo: "20 MPa", ramp: "0.2 ms"}, until: {all: [{pressure: ">= 19.8 MPa"}, {stable: true}]}}
+    - {name: hold_020, wall: top, motion: {hold: "20 MPa"}, until: {time: "1 ms"}, save: [clumps]}

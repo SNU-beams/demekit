@@ -100,6 +100,14 @@ def save_templates(templates, out_dir):
                "aspect": [round(float(x), 4) for x in t.shape.aspect]}
         if t.shape.kind == "clump":
             row["spheres_xyzr"] = (t.shape.spheres * t.diameter).tolist()
+            if "polyhedron" in t.shape.info:  # the polyhedron the clump was filled from, same frame (for analysis/VTK)
+                mesh_dir.mkdir(parents=True, exist_ok=True)
+                poly_file = str(mesh_dir / f"{t.name}_polyhedron.obj")
+                S.write_obj(poly_file, t.shape.info["polyhedron"] * t.diameter, t.shape.info["polyhedron_faces"],
+                            f"{t.name}: polyhedron of the clump, clump frame, d_v(clump) = {t.diameter:.6g} m")
+                row["polyhedron_file"] = poly_file
+                row["polyhedron_volume_covered"] = round(t.shape.info["polyhedron_volume_covered"], 4)
+                row["n_spheres"] = t.shape.info["n_spheres"]
         if t.shape.kind == "mesh":
             mesh_dir.mkdir(parents=True, exist_ok=True)
             t.mesh_file = str(mesh_dir / f"{t.name}.obj")
@@ -124,7 +132,7 @@ def _preview(templates, path):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+    from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 
     unique = {}
     for t in templates:
@@ -140,11 +148,17 @@ def _preview(templates, path):
             ax.add_collection3d(Poly3DCollection(shp.vertices[shp.faces], facecolor="tab:blue", edgecolor="k",
                                                  linewidths=0.4, alpha=0.8))
         else:
+            if "polyhedron" in shp.info:  # outline of the polyhedron the clump approximates
+                tri = shp.info["polyhedron"][shp.info["polyhedron_faces"]]
+                ax.add_collection3d(Line3DCollection(np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]),
+                                                     colors="k", linewidths=0.4))
             spheres = shp.spheres if shp.kind == "clump" else np.array([[0, 0, 0, 0.5]])
             for x, y, z, r in spheres:
                 ax.plot_surface(x + r * np.cos(u) * np.sin(v), y + r * np.sin(u) * np.sin(v), z + r * np.cos(v),
                                 color="tab:orange", alpha=0.6, linewidth=0)
         lim = shp.bounding_radius
+        if "polyhedron" in shp.info:
+            lim = max(lim, float(np.linalg.norm(shp.info["polyhedron"], axis=1).max()))
         ax.set_xlim(-lim, lim)
         ax.set_ylim(-lim, lim)
         ax.set_zlim(-lim, lim)

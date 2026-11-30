@@ -8,6 +8,8 @@ Mass and inertia then follow from density rho and diameter d:  m = rho V d^3,  I
 Kinds and sources (``shape`` in a powder definition, see ASSB_yaml_schema.md section 4):
   sphere
   clump  file: CSV of x, y, z, r          | ellipsoid: {aspect: [a, b, c]}, n_spheres: N
+                                           | random_convex: {n_vertices: N, aspect: [a, b, c]}, n_spheres: N,
+                                             min_radius: 0.25   (polyhedron filled with inscribed spheres)
   mesh   file: OBJ or STL (closed surface), or a list of them (one variant per file)
                                            | random_convex: {n_vertices: N, aspect: [a, b, c]}
 
@@ -115,23 +117,30 @@ def sphere():
     return UnitShape("sphere", "sphere", J, 0.5)
 
 
-def clump(spheres, label):
+def clump(spheres, label, carry=None):
+    """``carry``: optional (n, 3) points (e.g. the polyhedron a clump was filled from) moved with the clump into its
+    unit frame; stored as ``info["carried"]``."""
     spheres = np.asarray(spheres, float)
     if spheres.ndim != 2 or spheres.shape[1] != 4 or len(spheres) == 0:
         raise ShapeError(f"{label}: clump needs rows of x, y, z, r")
     if np.any(spheres[:, 3] <= 0):
         raise ShapeError(f"{label}: sphere radii must be positive")
     volume, com, cov = clump_mass_properties(spheres)
+    moved = {}
 
     def transform(R, s):
         out = spheres.copy()
         out[:, :3] = (spheres[:, :3] - com) @ R * s
         out[:, 3] *= s
+        if carry is not None:
+            moved["points"] = (np.asarray(carry, float) - com) @ R * s
         return out
 
     unit, J = _normalize(volume, com, cov, transform)
     bound = float(np.max(np.linalg.norm(unit[:, :3], axis=1) + unit[:, 3]))
     shape = UnitShape("clump", label, J, bound, spheres=unit)
+    if carry is not None:
+        shape.info["carried"] = moved["points"]
     shape.info["sum_of_sphere_volumes_over_union"] = float(
         np.sum(4 / 3 * math.pi * spheres[:, 3] ** 3) / volume)
     return shape
@@ -203,6 +212,71 @@ def random_convex(n_vertices, aspect, rng, label):
     return mesh(pts, faces, label)
 
 
+def polyhedron_clump(poly, n_spheres, label, min_radius=0.25, grid=40, n_candidates=4000, seed=0):
+    """Fill a convex polyhedron (a unit mesh UnitShape) with at most ``n_spheres`` inscribed spheres.
+
+    Why: DEME's mesh-mesh contact creates energy (2026-11-30 tests: 3-9 of 32 polyhedron pairs gained kinetic energy
+    in one head-on collision, at every patch option and in DEME 3.2.0), so a polyhedral grain is run as a clump.
+    How: interior grid points of the polyhedron; a sphere centred at c has the largest inscribed radius
+    min over faces (d_f - n_f . c) (exact for a convex body). Greedy cover: each step adds the candidate sphere that
+    covers the most still-uncovered grid points. Spheres never leave the polyhedron, so corners and edges come out
+    rounded; ``min_radius`` (fraction of the volume-equivalent radius 0.5) keeps tiny corner spheres out (they would
+    set a small time step and add little volume). The clump is then normalized like any clump (union volume =
+    pi/6), and the polyhedron vertices are carried into the clump frame (info["polyhedron"]).
+    info: covered fraction of the polyhedron volume (before normalization), number of spheres."""
+    if poly.kind != "mesh":
+        raise ShapeError(f"{label}: polyhedron_clump needs a mesh shape")
+    v, f = poly.vertices, poly.faces
+    a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
+    n = np.cross(b - a, c - a)
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    d = np.einsum("ij,ij->i", n, a)
+
+    def depth(p):  # distance to the nearest face plane, positive inside
+        return (d[None, :] - p @ n.T).min(axis=1)
+
+    lo, hi = v.min(axis=0), v.max(axis=0)
+    h = (hi - lo).max() / grid
+    axes = [np.arange(l + h / 2, u, h) for l, u in zip(lo, hi)]
+    pts = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
+    dep = depth(pts)
+    inside = dep > 0
+    pts, dep = pts[inside], dep[inside]
+    r_min = min_radius * 0.5
+    ok = dep >= r_min
+    if not ok.any():
+        raise ShapeError(f"{label}: no inscribed sphere reaches min_radius {min_radius}")
+    cand = np.flatnonzero(ok)
+    rng = np.random.default_rng(seed)
+    if len(cand) > n_candidates:
+        cand = rng.choice(cand, n_candidates, replace=False)
+    centres, radii = pts[cand], dep[cand]
+    uncovered = np.ones(len(pts), bool)
+    chosen = []
+    for _ in range(n_spheres):
+        idx = np.flatnonzero(uncovered)
+        if len(idx) == 0:
+            break
+        best, best_gain = -1, 0
+        for start in range(0, len(centres), 256):  # chunks keep the distance matrix small
+            cc, rr = centres[start:start + 256], radii[start:start + 256]
+            d2 = ((pts[idx][None, :, :] - cc[:, None, :]) ** 2).sum(axis=2)
+            gain = (d2 <= rr[:, None] ** 2).sum(axis=1)
+            k = int(gain.argmax())
+            if gain[k] > best_gain:
+                best, best_gain = start + k, int(gain[k])
+        if best_gain == 0:
+            break
+        chosen.append(best)
+        uncovered[idx[((pts[idx] - centres[best]) ** 2).sum(axis=1) <= radii[best] ** 2]] = False
+    spheres = np.column_stack([centres[chosen], radii[chosen]])
+    covered = 1 - uncovered.mean()
+    shape = clump(spheres, label, carry=v)
+    shape.info.update({"polyhedron": shape.info.pop("carried"), "polyhedron_faces": f,
+                       "polyhedron_volume_covered": float(covered), "n_spheres": len(spheres)})
+    return shape
+
+
 # ------------------------------------------------------------------------------------------ file readers
 
 def read_clump_csv(path):
@@ -272,6 +346,12 @@ def make_shapes(shape_cfg, rng):
     if kind == "clump":
         if "file" in src:
             return [clump(read_clump_csv(src["file"]), Path(src["file"]).name)]
+        if "random_convex" in src:  # the same polyhedra a mesh powder would draw, each filled with spheres
+            rc = src["random_convex"]
+            ns, rmin = src["n_spheres"], src.get("min_radius", 0.25)
+            return [polyhedron_clump(random_convex(rc["n_vertices"], rc.get("aspect", [1, 1, 1]), rng, "poly"), ns,
+                                     f"random convex {rc['n_vertices']} vertices #{i}, {ns} spheres", rmin)
+                    for i in range(n)]
         e = src["ellipsoid"]
         return [ellipsoid_clump(e["aspect"], src["n_spheres"],
                                 f"ellipsoid {e['aspect']} x{src['n_spheres']} spheres")]
