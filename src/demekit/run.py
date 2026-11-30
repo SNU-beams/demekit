@@ -260,6 +260,9 @@ class Run:
             if t.shape.kind == "mesh":
                 for i, p in enumerate(xyz):
                     m = solver.AddMeshFromTemplate(deme_t[t.name], p)
+                    # DEME puts a mesh in a fixed family unless told otherwise: without this the particles never
+                    # moved, not even under gravity (0 displacement over 1 ms, 2026-11-29); particles are family 0
+                    m.SetFamily(0)
                     if quats:
                         m.SetInitQuat(quats[i])
                     self.meshes.append((t, solver.Track(m)))

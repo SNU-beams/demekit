@@ -372,7 +372,9 @@ SHAPE_SOURCES = {
     "clump": {
         "file": F("str"),
         "ellipsoid": F(_sub({"aspect": F(_aspect, True)})),
+        "random_convex": F(_sub({"n_vertices": F("int", True), "aspect": F(_aspect, default=[1, 1, 1])})),
         "n_spheres": F("int"),
+        "min_radius": F("dimensionless"),
         "from_mesh": F("any"),
     },
     "mesh": {
@@ -398,18 +400,24 @@ def _shape(check, where, shape, base_dir, sources):
         conv = _fields(check, f"{where}.source", src, SHAPE_SOURCES[kind])
         origins = [k for k in ("file", "ellipsoid", "from_mesh", "random_convex", "from_sem") if k in src]
         if len(origins) != 1:
-            options = [k for k in SHAPE_SOURCES[kind] if k != "n_spheres"]
+            options = [k for k in SHAPE_SOURCES[kind] if k not in ("n_spheres", "min_radius")]
             check.error(f"{where}.source", f"give exactly one of {', '.join(options)}")
         for key, what in NOT_YET.items():
             if key in src:
                 check.error(f"{where}.source.{key}", f"{what} is not implemented yet")
-        if "ellipsoid" in src:
+        sphere_fill = kind == "clump" and ("ellipsoid" in src or "random_convex" in src)
+        if sphere_fill:
             if "n_spheres" not in src:
-                check.error(f"{where}.source", "ellipsoid needs n_spheres")
+                check.error(f"{where}.source", f"{'ellipsoid' if 'ellipsoid' in src else 'random_convex'} "
+                                               "needs n_spheres")
             elif conv.get("n_spheres", 1) < 1:
                 check.error(f"{where}.source.n_spheres", "must be at least 1")
         elif "n_spheres" in src:
-            check.error(f"{where}.source.n_spheres", "only used with ellipsoid")
+            check.error(f"{where}.source.n_spheres", "only used with ellipsoid or random_convex")
+        if "min_radius" in src and not (kind == "clump" and "random_convex" in src):
+            check.error(f"{where}.source.min_radius", "only used with a random_convex clump")
+        elif not 0 < conv.get("min_radius", 0.25) <= 1:
+            check.error(f"{where}.source.min_radius", "a fraction of the volume-equivalent radius, in (0, 1]")
         rc = conv.get("random_convex")
         if rc and rc.get("n_vertices", 4) < 4:
             check.error(f"{where}.source.random_convex.n_vertices", "a polyhedron needs at least 4 vertices")

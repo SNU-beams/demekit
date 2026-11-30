@@ -1,0 +1,56 @@
+# 사용자 요청 2026-11-29: 꼭짓점 12개 볼록 다면체(메쉬 입자), 단분산 1.1 um, LPSCl E 33.13 GPa(재료 원래 값),
+# 충전 후 20 → 100 MPa 단계 가압. 메쉬 입자로 압분 전 과정을 돌린 적이 없어 작은 시험부터 (사용자 선택).
+# 이 파일 = 작은 시험: 바닥 6x6 um (본 런 30x30 um 의 1/25), 같은 7 mg/cm^2 → 고체 1326.3 um^3 (33158 x 0.04),
+# 충전 + 20 MPa 까지만. 확인할 것: 메쉬끼리 접촉이 안정한지(속도 발산 없음), 충전이 끝나는지, 스텝 속도.
+# 충전 중 1 ms 마다 프레임(메쉬 VTK) 저장 (모양·겹침 눈으로 확인용).
+# 초기 배치는 외접구 기준(random_loose): 이 다면체는 외접 반지름이 부피 등가 반지름의 약 1.8배라 loose_fraction 0.2 면
+# 697 um 높이가 필요. 0.3 은 배치 실패 → loose_fraction 0.2 그대로(구형 런과 같은 정의), 상자 높이 300 → 800 um.
+meta:
+    name: test_poly12_mono1p1_6um_step20_check
+    description: "볼록 다면체(꼭짓점 12) 단분산 1.1 um LPSCl, 6x6 um 7 mg/cm^2, 충전 + 20 MPa 시험 (밀도 x1e4)"
+    seed: 12515
+
+libraries:
+    {mat: ../mat_dscale, powder: ../powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05
+
+composition:
+    powders:
+        LPSCl_mono1p1_poly12: {mass_fraction: 1.0}
+    amount: {solid_volume: "1326.3 um^3"}   # 7 mg/cm^2 x 6x6 um / 1.9 g/cm^3
+
+domain:
+    shape: box
+    size: ["6 um", "6 um", "800 um"]
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}
+      until: {settled: {speed: "0.1 mm/s", window: "500 us"}}
+      max_time: "50 ms"
+      frames: {every: "1 ms"}
+      save: [clumps]
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}}
+    - {name: load_020, wall: top, motion: {servo: "20 MPa", ramp: "0.2 ms"}, until: {all: [{pressure: ">= 19.8 MPa"}, {stable: true}]}}
+    - {name: hold_020, wall: top, motion: {hold: "20 MPa"}, until: {time: "1 ms"}, save: [clumps]}

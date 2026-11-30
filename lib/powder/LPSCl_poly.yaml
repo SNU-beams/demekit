@@ -1,0 +1,24 @@
+# LPSCl 볼록 다면체 분말 (사용자 요청 2026-11-29: 꼭짓점 12개 볼록 다면체, 단분산).
+# 크기는 부피 등가 지름 (cond2 PSA 의 d50 1.1 um). 모양은 구면 위 무작위 점 12개의 볼록 껍질(삼각형 면 20개);
+# 서로 다른 모양 10개를 만들어 개수를 나눔(pick: all), 방향은 입자마다 무작위.
+version: 1
+powders:
+  LPSCl_mono1p1_poly12:
+    material: LPSCl_C8
+    diameter: "1.1 um"
+    shape:
+      type: mesh
+      source: {random_convex: {n_vertices: 12}}
+      max_shapes: 10
+      pick: all
+  # 같은 꼭짓점 12 다면체를 내접구 묶음(클럼프)으로 (2026-11-30): DEME 메쉬끼리 접촉이 충돌마다 에너지를 만들어
+  # (32쌍 중 3~9쌍, 패치 옵션·DEME 3.2.0 무관) 메쉬 대신 클럼프로 계산. 구는 다면체 안에만 놓여 모서리가 둥글어짐.
+  # n_spheres 10 → 다면체 부피의 약 72% 를 덮음, min_radius 0.35 (부피 등가 반지름 대비, 작은 모서리 구 제외).
+  LPSCl_mono1p1_poly12c:
+    material: LPSCl_C8
+    diameter: "1.1 um"
+    shape:
+      type: clump
+      source: {random_convex: {n_vertices: 12}, n_spheres: 10, min_radius: 0.35}
+      max_shapes: 10
+      pick: all
