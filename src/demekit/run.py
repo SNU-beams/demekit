@@ -17,6 +17,8 @@ Output folder:
 
 Contact law: DEME's Hertz-Mindlin with the material E, nu, CoR, mu, Crr and, with solver.contact_model hertz (default),
 the Hertz contact radius sqrt(R* delta) instead of DEME's geometric one (force_models/hertz_rstar.cu). No plasticity yet.
+With contact_model hertz_volume, mesh (convex polyhedron) contacts use an energy-conserving overlap-volume law instead
+of DEME's mesh geometry, which is not conservative (force_models/hertz_volume.cu).
 Units: everything here and in the output is SI; DEME itself runs in units sized to the particles (demekit.scaling).
 """
 
@@ -41,6 +43,7 @@ from .units import compare
 from .walls import WALL_FAMILY_BASE, WallGroup, face_area
 
 HERTZ_MODEL = Path(__file__).parent / "force_models" / "hertz_rstar.cu"
+VOLUME_MODEL = Path(__file__).parent / "force_models" / "hertz_volume.cu"
 SMOOTHING = 5           # chunks in the moving average used by pressure conditions
 WALL_CLEARANCE = 0.05   # top wall starts this fraction of the largest particle diameter above the bed
 MAX_TRIES = 200         # random placement attempts per particle
@@ -193,8 +196,9 @@ class Run:
         solver.SetOutputFormat("CSV")
         if "mesh" in kinds:
             solver.SetMeshUniversalContact(True)
-        if s["contact_model"] == "hertz":
-            model = solver.DefineContactForceModel(HERTZ_MODEL.read_text(encoding="utf-8"))
+        if s["contact_model"] in ("hertz", "hertz_volume"):
+            model = solver.DefineContactForceModel({"hertz": HERTZ_MODEL, "hertz_volume": VOLUME_MODEL}
+                                                   [s["contact_model"]].read_text(encoding="utf-8"))
             model.SetMustHaveMatProp({"E", "nu", "CoR", "mu", "Crr"})
             model.SetMustPairwiseMatProp({"CoR", "mu", "Crr"})
             model.SetPerContactWildcards({"delta_time", "delta_tan_x", "delta_tan_y", "delta_tan_z"})

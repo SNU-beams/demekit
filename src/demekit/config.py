@@ -581,8 +581,10 @@ RUN = {
         "integrator": _choice("centered_difference", "extended_taylor", "forward_euler",
                               default="centered_difference"),
         # contact force model: hertz = DEME's Hertz-Mindlin with the Hertz contact radius sqrt(R* delta)
-        # (force_models/hertz_rstar.cu); deme = DEME's own, sqrt(2) stiffer for equal spheres and walls
-        "contact_model": _choice("hertz", "deme", default="hertz"),
+        # (force_models/hertz_rstar.cu); deme = DEME's own, sqrt(2) stiffer for equal spheres and walls;
+        # hertz_volume = hertz for spheres plus an energy-conserving overlap-volume law for convex mesh particles and
+        # their wall contacts (force_models/hertz_volume.cu, 2026-12-01: DEME's own mesh contact is not conservative)
+        "contact_model": _choice("hertz", "deme", "hertz_volume", default="hertz"),
         "max_velocity": F("velocity"),
         "error_out_velocity": F("velocity"),
     }), True),
@@ -1029,6 +1031,11 @@ def load_run(path):
     for key in ("step_size", "step_fraction"):
         if isinstance(solver.get(key), float) and solver[key] <= 0:
             check.error(f"solver.{key}", "must be positive")
+    meshy = [n for n, p in powders.items() if (p.get("shape") or {}).get("type") == "mesh"]
+    if meshy and solver.get("contact_model") != "hertz_volume":
+        check.warn("solver.contact_model", f"{solver.get('contact_model')} with mesh particles ({', '.join(meshy)}): "
+                                           "DEME's mesh contact is not energy-conserving (2026-12-01); use "
+                                           "hertz_volume (convex meshes)")
 
     output = run.get("output", {})
     if "dir" in output:

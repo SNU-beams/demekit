@@ -1,0 +1,55 @@
+# 2026-12-01: 메쉬 다면체 시험(test_poly12_mono1p1_6um_step20_check)을 겹침 부피 접촉(contact_model hertz_volume)으로
+# 다시. DEME 메쉬 접촉은 에너지 비보존(충돌마다 KE 0.82~1.29배, 2026-12-01 진단) → 사용자 결정 "겹침 부피 기반"
+# (force_models/hertz_volume.cu: Hertz 맞춤 U(V), R* = 부피 등가 반지름, a = sqrt(|S|/pi) 로 감쇠·마찰).
+# 그 외 설정은 메쉬 시험과 같음: 바닥 6x6 um, 7 mg/cm^2, 충전 + 20 MPa, 충전 중 1 ms 마다 프레임.
+# 확인할 것: 충전이 안정(vrms 감소, 층 형성)되는지, 20 MPa 도달·유지, 스텝 속도(메쉬 접촉 계산이 커널 안에서 늘어남).
+meta:
+    name: test_poly12v_mono1p1_6um_step20
+    description: "볼록 다면체(꼭짓점 12) 단분산 1.1 um LPSCl, 겹침 부피 접촉, 6x6 um 7 mg/cm^2, 충전 + 20 MPa 시험 (밀도 x1e4)"
+    seed: 12515
+
+libraries:
+    {mat: ../mat_dscale, powder: ../powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05
+    contact_model: hertz_volume
+
+composition:
+    powders:
+        LPSCl_mono1p1_poly12: {mass_fraction: 1.0}
+    amount: {solid_volume: "1326.3 um^3"}   # 7 mg/cm^2 x 6x6 um / 1.9 g/cm^3
+
+domain:
+    shape: box
+    size: ["6 um", "6 um", "800 um"]
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}
+      until: {settled: {speed: "0.1 mm/s", window: "500 us"}}
+      max_time: "50 ms"
+      frames: {every: "1 ms"}
+      save: [clumps]
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}}
+    - {name: load_020, wall: top, motion: {servo: "20 MPa", ramp: "0.2 ms"}, until: {all: [{pressure: ">= 19.8 MPa"}, {stable: true}]}}
+    - {name: hold_020, wall: top, motion: {hold: "20 MPa"}, until: {time: "1 ms"}, save: [clumps]}
