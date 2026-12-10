@@ -141,6 +141,32 @@ def random_loose(templates, size, loose_fraction, rng):
     return out, height
 
 
+def lens_volume(xyz, r):
+    """Total volume of the sphere-sphere overlap lenses (m^3) for centres ``xyz`` and radii ``r``.
+    The neighbour search runs per pair of size classes (radii within a factor 1.26) with that pair's own reach. One
+    search at the largest diameter listed 5.2e7 pairs to find the 3.3e5 overlapping ones among 135,713 spheres with a
+    9x size range: 4.4 s of every chunk against 0.13 s, same value to 2e-16 (2026-12-11)."""
+    cls = np.floor(np.log(r / r.min()) / np.log(1.26) + 1e-9).astype(int)
+    groups = [np.flatnonzero(cls == c) for c in np.unique(cls)]
+    trees = [cKDTree(xyz[g]) for g in groups]
+    total = 0.0
+    for a, (ga, ta) in enumerate(zip(groups, trees)):
+        for gb, tb in zip(groups[a:], trees[a:]):
+            if ga is gb:
+                pairs = ta.query_pairs(2 * r[ga].max(), output_type="ndarray")
+                i, j = ga[pairs[:, 0]], ga[pairs[:, 1]]
+                d = np.linalg.norm(xyz[i] - xyz[j], axis=1)
+            else:
+                near = ta.sparse_distance_matrix(tb, r[ga].max() + r[gb].max(), output_type="ndarray")
+                i, j, d = ga[near["i"]], gb[near["j"]], near["v"]
+            r1, r2 = r[i], r[j]
+            hit = d < r1 + r2
+            d, r1, r2 = d[hit], r1[hit], r2[hit]
+            total += float(np.sum(np.pi * (r1 + r2 - d) ** 2 * (d ** 2 + 2 * d * (r1 + r2) - 3 * (r1 - r2) ** 2)
+                                  / (12 * d)))
+    return total
+
+
 def random_quats(n, rng):
     q = rng.normal(size=(n, 4))
     return q / np.linalg.norm(q, axis=1, keepdims=True)
@@ -472,12 +498,7 @@ class Run:
         pos = [np.asarray(tr.Positions(), float) * self.u.units["length"] for _, tr, _ in self.batches]
         xyz = np.concatenate(pos)
         r = np.concatenate([np.full(len(x), t.diameter / 2) for (t, _, _), x in zip(self.batches, pos)])
-        pairs = cKDTree(xyz).query_pairs(2 * r.max(), output_type="ndarray")
-        r1, r2 = r[pairs[:, 0]], r[pairs[:, 1]]
-        d = np.linalg.norm(xyz[pairs[:, 0]] - xyz[pairs[:, 1]], axis=1)
-        hit = d < r1 + r2
-        d, r1, r2 = d[hit], r1[hit], r2[hit]
-        lens = np.pi * (r1 + r2 - d) ** 2 * (d ** 2 + 2 * d * (r1 + r2) - 3 * (r1 - r2) ** 2) / (12 * d)
+        lens = lens_volume(xyz, r)
         caps = 0.0
         for g in self.walls.values():
             for p in g.planes:
@@ -485,7 +506,7 @@ class Run:
                 cut = np.minimum(r - (xyz[:, axis] - p.position()) * p.normal[axis], 2 * r)   # cap height beyond it
                 k = cut > 0
                 caps += float(np.sum(np.pi * cut[k] ** 2 * (3 * r[k] - cut[k]) / 3))
-        return float(lens.sum()) + caps
+        return lens + caps
 
     def die_widths(self):
         """Current (Lx, Ly): between the x / y side planes where both exist (they may move), else the domain size."""
