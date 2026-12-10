@@ -2,6 +2,7 @@
 
     build_templates(resolved, binned)  -> list of Template      (no DEME needed)
     save_templates(templates, out_dir)    templates.yaml + mesh OBJ files + shapes_preview.png
+    material_names(templates)          -> material names; the index is the material number in the output files
     load_materials(solver, resolved, units)   -> {material name: DEME material}
     load_into_solver(solver, templates, materials, units) -> {template name: DEME template}
     (units: demekit.scaling.DemeUnits, the unit system DEME runs in; default SI)
@@ -88,6 +89,12 @@ def build_templates(resolved, binned, warnings=None):
     return out
 
 
+def material_names(templates):
+    """Material names in order of first use. A particle's ``material`` number in the output files (demekit.labels)
+    is its index in this list, saved as ``materials:`` in templates.yaml."""
+    return list(dict.fromkeys(t.material for t in templates))
+
+
 def save_templates(templates, out_dir):
     out_dir = Path(out_dir).expanduser()
     mesh_dir = out_dir / "templates"
@@ -110,8 +117,11 @@ def save_templates(templates, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "templates.yaml"
     header = ("# Particle templates (SI). Geometry is in the template frame: centre of mass at the origin, "
-              "principal axes = x, y, z.\n")
-    path.write_text(header + yaml.safe_dump({"templates": rows}, sort_keys=False), encoding="utf-8")
+              "principal axes = x, y, z.\n"
+              "# materials: the 'material' number in the sphere, clump and stress files is the index in this list "
+              "(from 0).\n")
+    path.write_text(header + yaml.safe_dump({"materials": material_names(templates), "templates": rows},
+                                            sort_keys=False), encoding="utf-8")
     try:
         _preview(templates, out_dir / "shapes_preview.png")
     except ImportError:
