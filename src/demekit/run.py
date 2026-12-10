@@ -272,6 +272,14 @@ class Run:
         if s.get("error_out_velocity") is not None:
             solver.SetErrorOutVelocity(u.to_deme(s["error_out_velocity"], "velocity"))
         solver.SetExpandSafetyType("auto")
+        # both only change the speed (see config.py); the second is checked for spheres only
+        collect = s.get("collect_forces_in_kernel")
+        if collect is None:
+            collect = kinds == {"sphere"}
+        solver.SetGPUTimersEnabled(s["gpu_timers"])
+        solver.SetCollectAccRightAfterForceCalc(collect)
+        self.log(f"contact forces collected in the force kernel: {'yes' if collect else 'no'}; "
+                 f"GPU timers {'on' if s['gpu_timers'] else 'off'}")
         self.ke = solver.CreateInspector("clump_kinetic_energy")
         self.mass = solver.CreateInspector("clump_mass")
         self.vmax = solver.CreateInspector("clump_max_absv")
