@@ -14,6 +14,8 @@ Output folder:
   stages/             snapshots requested by a stage's save: clumps, contacts, walls; with contacts also
                       <stage>_stress.csv (per-particle pressure and von Mises, demekit.stress), also in the VTK
   run_log.txt         stage summaries and warnings
+The sphere, clump and stress files carry a ``material`` number per particle: the index into ``materials:`` of
+templates.yaml (demekit.labels).
 
 Contact law: DEME's Hertz-Mindlin with the material E, nu, CoR, mu, Crr and, with solver.contact_model hertz (default),
 the Hertz contact radius sqrt(R* delta) instead of DEME's geometric one (force_models/hertz_rstar.cu). No plasticity yet.
@@ -34,11 +36,12 @@ import yaml
 from scipy.spatial import cKDTree
 
 from .config import ConfigError, load_run, save_resolved
+from .labels import label_file
 from .psa import PSAError, allocate, report
 from .scaling import DemeUnits
 from .shapes import UNIT_VOLUME, ShapeError
 from .stress import stage_stress
-from .templates import build_templates, load_into_solver, load_materials, save_templates
+from .templates import build_templates, load_into_solver, load_materials, material_names, save_templates
 from .units import compare
 from .walls import WALL_FAMILY_BASE, WallGroup, face_area
 
@@ -156,6 +159,7 @@ class Run:
         self.chunks = 0
         self.history = {}
         self.k_hat = {}  # servo stiffness estimate per wall, kept across stages
+        self.label_warned = set()  # reasons a file got no material column, already logged
 
     # ---- set-up
     def build(self):
@@ -634,17 +638,21 @@ class Run:
                                for c in self.ts_cols) + "\n")
 
     def write_files(self, files):
-        """Write DEME output files ({path: DEME writer}) and convert them to SI."""
+        """Write DEME output files ({path: DEME writer}), convert them to SI and add the material number of every
+        particle to the sphere and clump files (demekit.labels)."""
         for path, writer in files.items():
             writer(str(path))
-        if self.u.length == 1.0:
-            return
         self.solver.WaitForPendingOutput()  # DEME may write in the background
         for path in files:
-            if path.suffix == ".vtk":
-                self.u.vtk_to_si(path)
-            else:
-                self.u.csv_to_si(path)
+            if self.u.length != 1.0:
+                if path.suffix == ".vtk":
+                    self.u.vtk_to_si(path)
+                else:
+                    self.u.csv_to_si(path)
+            why = label_file(path, self.templates)
+            if why and why not in self.label_warned:   # once per reason, not once per frame
+                self.label_warned.add(why)
+                self.log(f"warning: {path.name}: material not added: {why}")
 
     def write_frame(self):
         files = {self.out / "frames" / f"spheres_{self.frame:04d}.csv": self.solver.WriteSphereFile}
@@ -687,13 +695,16 @@ class Run:
             self.log(f"stage {stage['name']}: particle stress skipped (spheres only)")
             return
         self.solver.WaitForPendingOutput()
-        xyz = r = None
+        xyz = r = material = None
         if not Path(base + "_spheres.vtk").exists():
             pos = [np.asarray(tr.Positions(), float) * self.u.units["length"] for _, tr, _ in self.batches]
             xyz = np.concatenate(pos)
             r = np.concatenate([np.full(len(x), t.diameter / 2) for (t, _, _), x in zip(self.batches, pos)])
+            names = material_names(self.templates)
+            material = np.concatenate([np.full(len(x), names.index(t.material))
+                                       for (t, _, _), x in zip(self.batches, pos)])
         try:
-            s = stage_stress(base, xyz, r)
+            s = stage_stress(base, xyz, r, material)
         except ValueError as e:
             self.log(f"warning: stage {stage['name']}: particle stress not saved: {e}")
             return

@@ -44,6 +44,16 @@ def read_spheres_vtk(path):
     return xyz, np.array(lines[k:k + n], float)
 
 
+def read_vtk_scalars(path, name):
+    """One point array (n,) of a legacy ASCII VTK, or None if the file has none of that name."""
+    lines = Path(path).read_text(encoding="utf-8").split("\n")
+    if f"SCALARS {name} float 1" not in lines:
+        return None
+    n = int(next(l for l in lines if l.startswith("POINT_DATA")).split()[1])
+    k = lines.index(f"SCALARS {name} float 1") + 2
+    return np.array(lines[k:k + n], float)
+
+
 def particle_stress(xyz, r, a, b, f, x):
     """Stress tensor of every sphere (n, 3, 3) in Pa and its contact count."""
     n = len(r)
@@ -85,14 +95,17 @@ def add_vtk_arrays(path, arrays):
     Path(path).write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
-def write_stress_csv(path, xyz, r, sigma, count):
+def write_stress_csv(path, xyz, r, sigma, count, material=None):
+    """``material``: the material number of every particle (demekit.labels), written as the last column if given."""
     p, vm = invariants(sigma)
     with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["id", "X", "Y", "Z", "r", "contacts", "pressure", "von_mises"] + [f"s_{c}" for c, _, _ in COMPONENTS])
+        w.writerow(["id", "X", "Y", "Z", "r", "contacts", "pressure", "von_mises"] + [f"s_{c}" for c, _, _ in COMPONENTS]
+                   + ([] if material is None else ["material"]))
         for i in range(len(r)):
             w.writerow([i, *(f"{v:.8g}" for v in xyz[i]), f"{r[i]:.6g}", count[i], f"{p[i]:.6g}", f"{vm[i]:.6g}",
-                        *(f"{sigma[i, j, k]:.6g}" for _, j, k in COMPONENTS)])
+                        *(f"{sigma[i, j, k]:.6g}" for _, j, k in COMPONENTS)]
+                       + ([] if material is None else [int(material[i])]))
     return p, vm
 
 
@@ -104,15 +117,18 @@ def summary(xyz, r, sigma):
             "von_mises_median": float(np.median(vm)), "sigma_zz": float(np.sum(v * sigma[:, 2, 2]) / v.sum())}
 
 
-def stage_stress(base, xyz=None, r=None):
+def stage_stress(base, xyz=None, r=None, material=None):
     """Stress of one saved stage (``base`` = stages/<stage>): <base>_stress.csv, pressure and von_mises in
-    <base>_spheres.vtk when it exists. Centres and radii from the VTK unless given. Returns summary()."""
+    <base>_spheres.vtk when it exists. Centres and radii from the VTK unless given; the material numbers too, when
+    the VTK has them (it does not in runs before 2026-12-09: no material column then). Returns summary()."""
     base = str(base)
     vtk = Path(base + "_spheres.vtk")
     if xyz is None:
         xyz, r = read_spheres_vtk(vtk)
+    if material is None and vtk.exists():
+        material = read_vtk_scalars(vtk, "material")
     sigma, count = particle_stress(xyz, r, *read_contacts(base + "_contacts.csv"))
-    p, vm = write_stress_csv(base + "_stress.csv", xyz, r, sigma, count)
+    p, vm = write_stress_csv(base + "_stress.csv", xyz, r, sigma, count, material)
     if vtk.exists():
         add_vtk_arrays(vtk, {"pressure": p, "von_mises": vm})
     return summary(xyz, r, sigma)

@@ -100,3 +100,6 @@ PYTHONPATH=src python -m demekit.templates lib/run/내런.yaml --out DIR
 | `run_log.txt` | 단계 요약과 경고 |
 
 입출력 단위는 전부 SI.
+
+입자 파일(`frames/spheres_*.csv`, `stages/*_clumps.csv`, `*_stress.csv`, `*_spheres.vtk`)에는 입자마다 재료 번호 `material`이 들어간다.
+번호는 `templates.yaml` 맨 위 `materials:` 목록의 순서(0부터)다.
