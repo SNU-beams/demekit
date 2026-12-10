@@ -2,26 +2,6 @@
 
 DEME(GPU DEM)로 다이 압분을 돌리는 Python 패키지. yaml 파일만 써서 충전 → 가압 → 유지 단계를 실행한다.
 
-## 필요한 것
-
-| 항목 | 확인된 버전 | 비고 |
-|---|---|---|
-| NVIDIA GPU + CUDA | RTX 4080 | DEME가 GPU에서만 돎 |
-| Linux (또는 WSL2) | Ubuntu 22.04 | |
-| Python | 3.10 | |
-| `deme` (DEM-Engine Python 바인딩) | 3.0.19 | 설치는 DEM-Engine 저장소 안내를 따름 |
-| `numpy` | 2.2 | 필수 |
-| `scipy` | 1.15 | 필수 |
-| `pyyaml` | 6.0 | 필수 |
-| `tqdm` | 4.x | 필수 (진행 막대) |
-| `matplotlib` | 3.10 | 선택. 없으면 그림(PNG)만 건너뜀 |
-
-```bash
-pip install numpy scipy pyyaml tqdm matplotlib
-```
-
-demekit 자체는 설치하지 않는다. 이 폴더에서 `PYTHONPATH=src`로 불러 쓴다.
-
 ## 폴더 구조
 
 ```
