@@ -62,6 +62,9 @@ SUPPORT_MIN = 0.95      # a fill stage counts as stable only once the walls carr
                         # (mean over the stable window)
 VRMS_FREE = 1e-2        # vrms auto, unloaded: this x sqrt(g d50) (the speed of a d50 fall over d50 is ~1.4 sqrt(g d50))
 VRMS_LOADED = 1e-4      # vrms auto, loaded: this x sqrt(P / rho), i.e. kinetic pressure rho v^2 < 1e-8 P
+# contact margin (see margin_velocity)
+MARGIN_FRACTION = 0.04  # margin_velocity auto: this x smallest radius / Rayleigh time
+DEME_MARGIN = 3.0       # DEME's own base velocity for the contact margin, in DEME velocity units
 
 
 class RunStopped(RuntimeError):
@@ -91,6 +94,17 @@ def rayleigh_step(templates, mats, fraction):
         G = m["E"] / (2 * (1 + m["nu"]))
         best = min(best, math.pi * smallest_radius(t) * math.sqrt(m["density"] / G) / (0.1631 * m["nu"] + 0.8766))
     return fraction * best
+
+
+def margin_velocity(templates, mats, units):
+    """Base velocity of DEME's contact margin for ``margin_velocity: auto`` (m/s): MARGIN_FRACTION x smallest radius /
+    Rayleigh time, never above DEME's own. DEME lists as potential contacts all pairs within (particle speed + this)
+    x step x ~45 steps of each sphere. Its fixed 3 m/s suits real densities; with density x1e4 the step is 100x
+    longer, and in the c2 LPSCl run the margin was 183 nm on spheres of radius 208 nm: 1.05e6 pairs in the force
+    kernel for 3.3e5 contacts. This rule gives 0.3 m/s there: 4.6e5 pairs, 17.9 instead of 26.9 s a chunk, same solid
+    fraction, wall pressures and stress at 20 MPa; so did 0.05 m/s (2026-12-11)."""
+    r_min = min(smallest_radius(t) for t in templates)
+    return min(MARGIN_FRACTION * r_min / rayleigh_step(templates, mats, 1.0), units.to_si(DEME_MARGIN, "velocity"))
 
 
 def random_loose(templates, size, loose_fraction, rng):
@@ -299,6 +313,17 @@ class Run:
         solver.SetCollectAccRightAfterForceCalc(collect)
         self.log(f"contact forces collected in the force kernel: {'yes' if collect else 'no'}; "
                  f"GPU timers {'on' if s['gpu_timers'] else 'off'}")
+        margin = s["margin_velocity"]
+        if margin == "auto":   # checked for spheres only
+            margin = margin_velocity(self.templates, self.mats_cfg, u) if kinds == {"sphere"} else None
+        if margin is not None:
+            solver.SetExpandSafetyAdder(u.to_deme(margin, "velocity"))
+        if s.get("bin_size") is not None:
+            solver.SetInitBinSizeAsMultipleOfSmallestSphere(s["bin_size"])
+            solver.DisableAdaptiveBinSize()
+        self.log("contact margin velocity " + ("DEME's own" if margin is None else f"{margin:.3g} m/s")
+                 + ("; contact bins adaptive" if s.get("bin_size") is None
+                    else f"; contact bins {s['bin_size']:g} x the smallest radius"))
         self.ke = solver.CreateInspector("clump_kinetic_energy")
         self.mass = solver.CreateInspector("clump_mass")
         self.vmax = solver.CreateInspector("clump_max_absv")
