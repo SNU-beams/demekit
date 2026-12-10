@@ -577,6 +577,13 @@ RUN = {
         "contact_model": _choice("hertz", "deme", default="hertz"),
         "max_velocity": F("velocity"),
         "error_out_velocity": F("velocity"),
+        # DEME's per-section GPU timers (what ShowTimingStats prints); demekit does not read them and with them off the
+        # stepping was 21% faster (135,713 spheres, H100, 2026-12-11), so they are on only when asked for
+        "gpu_timers": F("bool", default=False),
+        # contact forces summed onto the particles inside the force kernel instead of in a separate pass: 9% faster
+        # with the same packing and wall pressures (same run). Left out = on for sphere-only runs, the only case
+        # checked, off for clumps and mesh particles
+        "collect_forces_in_kernel": F("bool"),
     }), True),
     "composition": F(_sub({
         "powders": F("any", True),
