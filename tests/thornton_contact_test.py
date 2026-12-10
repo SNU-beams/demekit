@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 
 import DEME as deme
-from demekit.run import THORNTON_MODEL
+from demekit.run import RESTART_KEYS, THORNTON_MODEL
 from demekit.scaling import DemeUnits
 from demekit.templates import ELASTIC_PY
 
@@ -92,6 +92,8 @@ def run_case(name, wall, plastic, device):
     model.SetMustHaveMatProp({"E", "nu", "CoR", "mu", "Crr", "plastic_py"})
     model.SetMustPairwiseMatProp({"CoR", "mu", "Crr"})
     model.SetPerContactWildcards({"delta_time", "delta_tan_x", "delta_tan_y", "delta_tan_z", "delta_max"})
+    model.SetPerOwnerWildcards(set(RESTART_KEYS))   # used by --restart only; zero here (set on every batch below,
+    #                                                 see tests/thornton_restitution_test.py)
 
     def material(m, py):
         return s.LoadMaterial({"E": u.to_deme(m["E"], "pressure"), "nu": m["nu"], "CoR": 1.0, "mu": 0.0, "Crr": 0.0,
@@ -105,6 +107,7 @@ def run_case(name, wall, plastic, device):
     z0 = (R if wall else 2 * R) + gap   # center of the moving sphere at start
     mover = s.AddClumps(sphere, [u.to_deme([0, 0, z0], "length")])
     mover.SetFamily(1)
+    mover.SetOwnerWildcards({name: [0.0] for name in RESTART_KEYS})
     s.SetFamilyPrescribedLinVel(1)
     s.SetFamilyPrescribedAngVel(1)
     if wall:
@@ -116,6 +119,7 @@ def run_case(name, wall, plastic, device):
     else:
         fixed = s.AddClumps(sphere, [[0.0, 0.0, 0.0]])
         fixed.SetFamily(2)
+        fixed.SetOwnerWildcards({name: [0.0] for name in RESTART_KEYS})
     s.SetFamilyFixed(2)
     tracker = s.Track(mover)
     s.SetTimeStepSize(u.to_deme(dt, "time"))

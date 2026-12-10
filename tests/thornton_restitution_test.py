@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 import DEME as deme
-from demekit.run import THORNTON_MODEL
+from demekit.run import RESTART_KEYS, THORNTON_MODEL
 from demekit.scaling import DemeUnits
 from demekit.templates import ELASTIC_PY
 
@@ -81,6 +81,7 @@ def main():
     model.SetMustHaveMatProp({"E", "nu", "CoR", "mu", "Crr", "plastic_py"})
     model.SetMustPairwiseMatProp({"CoR", "mu", "Crr"})
     model.SetPerContactWildcards({"delta_time", "delta_tan_x", "delta_tan_y", "delta_tan_z", "delta_max"})
+    model.SetPerOwnerWildcards(set(RESTART_KEYS))   # used by --restart only; zero here (set on every batch below)
     mat_lps = s.LoadMaterial({"E": u.to_deme(LPS["E"], "pressure"), "nu": LPS["nu"], "CoR": 1.0, "mu": 0.0,
                               "Crr": 0.0, "plastic_py": u.to_deme(PY, "pressure")})
     mat_sus = s.LoadMaterial({"E": u.to_deme(SUS["E"], "pressure"), "nu": SUS["nu"], "CoR": 1.0, "mu": 0.0,
@@ -100,6 +101,9 @@ def main():
     for x, v in zip(xs, speeds):
         b = s.AddClumps(sphere, [u.to_deme([x, 0, R + gap], "length")])
         b.SetVel(u.to_deme([0, 0, -v], "velocity"))
+        # declared owner wildcards must be given to every batch: left out, this test diverged at the start
+        # ("max velocity 1e14 - 1e26") in 7 of 16 runs, against 0 of 9 with them set or not declared (2026-12-10)
+        b.SetOwnerWildcards({name: [0.0] for name in RESTART_KEYS})
         trackers.append(s.Track(b))
     s.SetTimeStepSize(u.to_deme(dt, "time"))
     s.SetIntegrator("CENTERED_DIFFERENCE")

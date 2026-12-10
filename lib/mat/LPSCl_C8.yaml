@@ -8,6 +8,10 @@ materials:
         CoR: 0.3
         mu: 0.3
         Crr: 0.0     # 0.1 → 0 (2026-11-03): DEME 기본 구름 저항이 200 MPa 에서 회전 떨림을 만듦, 정규화 모델 전까지
+        # 한계 접촉압 (solver.contact_model: thornton 에서만 쓰임). 2026-12-10: 나노압입 경도 H ≈ 1.9 GPa
+        # (240 °C·360 MPa·2 h 열간 가압 펠릿, 상대밀도 91%, 25 °C 측정; 25–200 °C 거의 일정) 에서 p_y ≈ H 로 2 GPa.
+        # 민감도 범위 1.5–3 GPa. 냉간 성형 시료는 더 낮게 보고됨(0.57 GPa, Perera 2024 박사논문). 압분 곡선 보정 전 값
+        plastic: {py: "2 GPa"}
     SUS304:
         density: "7.93 g/cm^3"
         E: "200 GPa"

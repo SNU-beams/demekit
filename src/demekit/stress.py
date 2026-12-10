@@ -55,7 +55,8 @@ def particle_stress(xyz, r, a, b, f, x):
             raise ValueError("contact points outside their particles: the owner ids do not follow the sphere order "
                              "(clumps or meshes?)")
         np.add.at(sigma, i, np.einsum("ci,cj->cij", branch, force[k]))
-        np.add.at(count, i, 1)
+        # a contact resting in its plastic dent is in the file for its history (run.drop_idle_pairs) but carries no force
+        np.add.at(count, i, np.any(force[k] != 0, axis=1).astype(int))
     sigma /= (4 / 3 * np.pi * r ** 3)[:, None, None]
     return 0.5 * (sigma + sigma.transpose(0, 2, 1)), count
 

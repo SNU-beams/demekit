@@ -12,17 +12,21 @@ Output folder:
                       removed: solid_fraction_net), v_rms, ...
   frames/             sphere CSV (and mesh VTK) every frames.every
   stages/             snapshots requested by a stage's save: clumps, contacts, walls; with contacts also
-                      <stage>_stress.csv (per-particle pressure and von Mises, demekit.stress), also in the VTK
+                      <stage>_stress.csv (per-particle pressure and von Mises, demekit.stress), also in the VTK, and
+                      with contact_model thornton <stage>_plastic.csv (per-contact plastic state, demekit.plastic)
   run_log.txt         stage summaries and warnings
 
 Contact law: DEME's Hertz-Mindlin with the material E, nu, CoR, mu, Crr and, with solver.contact_model hertz (default),
 the Hertz contact radius sqrt(R* delta) instead of DEME's geometric one (force_models/hertz_rstar.cu). With
 contact_model thornton the same plus Thornton's elastic-perfectly plastic normal law, limiting contact pressure from the
 materials' plastic.py (force_models/thornton.cu; contact history delta_max).
+With contact_model thornton --restart gives the contacts their saved history back when the stage saved contacts as
+well as clumps and walls (give_back_history; other contact models restart with zero history).
 Units: everything here and in the output is SI; DEME itself runs in units sized to the particles (demekit.scaling).
 """
 
 import argparse
+import csv
 import math
 import shutil
 import sys
@@ -34,10 +38,11 @@ import yaml
 from scipy.spatial import cKDTree
 
 from .config import ConfigError, load_run, save_resolved
+from .plastic import describe, material_key, material_numbers, read_contact_rows, stage_plastic
 from .psa import PSAError, allocate, report
-from .scaling import DemeUnits
+from .scaling import CSV_COLUMNS, DemeUnits
 from .shapes import UNIT_VOLUME, ShapeError
-from .stress import stage_stress
+from .stress import read_spheres_vtk, stage_stress
 from .templates import build_templates, load_into_solver, load_materials, save_templates
 from .units import compare
 from .walls import WALL_FAMILY_BASE, WallGroup, face_area
@@ -47,6 +52,12 @@ THORNTON_MODEL = Path(__file__).parent / "force_models" / "thornton.cu"
 PLASTIC_HISTORY_NOTE = ("; contact model thornton: the plastic history delta_max starts from zero too, so each contact "
                         "restarts on the plastic envelope at its current overlap (stiffer than before if it had been "
                         "unloaded)")
+HISTORY = ("delta_time", "delta_tan_x", "delta_tan_y", "delta_tan_z")   # contact wildcards of every model
+# thornton.cu owner wildcards through which --restart gives saved contacts their history back (give_back_history):
+# the partner's owner number + 1, then the contact wildcard each of the others stands for
+RESTART_KEYS = ("restart_partner", "restart_dmax", "restart_time", "restart_tan_x", "restart_tan_y", "restart_tan_z")
+RESTART_COLUMNS = ("delta_max", "delta_time", "delta_tan_x", "delta_tan_y", "delta_tan_z")   # for RESTART_KEYS[1:]
+RESTART_STEP = 1e-6     # give_back_history steps at this x the time step: nothing moves while forces are still wrong
 SMOOTHING = 5           # chunks in the moving average used by pressure conditions
 WALL_CLEARANCE = 0.05   # top wall starts this fraction of the largest particle diameter above the bed
 MAX_TRIES = 200         # random placement attempts per particle
@@ -56,6 +67,8 @@ SERVO_DP_TOL = 1e-3     # pressure changes below this x the reference pressure a
 SERVO_K_RELAX = 0.3     # a lower stiffness reading moves the estimate this far (in log) per chunk; higher is taken at once
 SERVO_K_DECAY = 0.8     # stiffness estimate x this when the wall barely changed the pressure but an error remains
 STIFFNESS_CEILING = 3.0 # bed stiffness dP/dx <= this x E_max / bed height (confined modulus of the solid, nu <= 0.4)
+SERVO_REVERSAL = 0.05   # a servo stage loads or unloads when its target is further than this x the reference pressure
+#                         from the pressure it starts at; nearer, it is a hold and has no direction of its own
 DECEL_BAND = 0.1        # after the ramp the speed limit shrinks once the error is below this x the reference ...
 DECEL_MIN = 0.1         # ... down to this x the limit
 UNLOADED = 0.01         # below this x the reference pressure the bed counts as unloaded: max_speed, no inertial cap
@@ -146,6 +159,87 @@ def random_quats(n, rng):
     return q / np.linalg.norm(q, axis=1, keepdims=True)
 
 
+def drop_idle_pairs(path, names):
+    """Rewrite a contact file that lists every pair DEME tracks (WriteContactFile with threshold -1), keeping the
+    rows with a force or a contact history (wildcards ``names``). Pairs that are only close have neither and go; a
+    contact resting in the dent its plastic flow left (thornton: no force, delta_max kept) stays, so that
+    --restart can give it back its history. Returns (rows kept, rows without force among them)."""
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = list(csv.reader(f))
+    if not rows:
+        return 0, 0
+    force = [rows[0].index(c) for c in ("f_x", "f_y", "f_z")]
+    history = [rows[0].index(c) for c in names if c in rows[0]]
+    kept, idle = [rows[0]], 0
+    for row in rows[1:]:
+        loaded = any(float(row[i]) != 0.0 for i in force)
+        if loaded or any(float(row[i]) != 0.0 for i in history):
+            kept.append(row)
+            idle += not loaded
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows(kept)
+    return len(kept) - 1, idle
+
+
+def read_contact_history(path, names, units):
+    """The contact history a stage saved (<stage>_contacts.csv, SI) in DEME units, for --restart: {"A", "B": owner
+    numbers of every sphere-sphere and sphere-wall contact (a wall's number comes after the particles'), name:
+    values for every contact wildcard in ``names``}. ValueError if the file lacks a needed column."""
+    rows = read_contact_rows(path)
+    if rows is None:
+        return {"A": np.array([], int), "B": np.array([], int), **{n: np.array([]) for n in names}}
+    missing = [c for c in ("A", "B", *names) if c not in rows.dtype.names]
+    if missing:
+        raise ValueError(f"{Path(path).name} has no column {', '.join(missing)}")
+    rows = rows[(rows["contact_type"] == "SS") | (rows["contact_type"] == "SA")]
+    return {"A": rows["A"].astype(np.int64), "B": rows["B"].astype(np.int64),
+            **{n: rows[n].astype(float) / units.units[CSV_COLUMNS[n]] for n in names}}
+
+
+def carry_plan(a, b, n_particles):
+    """Who carries each saved contact back, and in which step: (carrier, partner, step) arrays. A particle hands one
+    contact per step to thornton.cu, so every contact goes to the end with fewer so far (a wall cannot carry: its
+    owner number is >= n_particles) and takes that particle's next free step."""
+    load = np.zeros(n_particles, int)
+    carrier, step = np.empty(len(a), np.int64), np.empty(len(a), int)
+    for i, (x, y) in enumerate(zip(a.tolist(), b.tolist())):
+        c = x if y >= n_particles or (x < n_particles and load[x] <= load[y]) else y
+        carrier[i], step[i] = c, load[c]
+        load[c] += 1
+    return carrier, np.where(carrier == a, b, a), step
+
+
+def give_back_history(solver, history, n_particles, time_step):
+    """Give the saved contacts of ``history`` (read_contact_history) their history back in a solver that has just
+    been initialised with the saved positions. ``time_step``: the solver's step, in DEME units. Returns the steps
+    taken.
+
+    DEME 3.0.19 cannot load contact wildcards: the values given to DEMClumpBatch.SetExistingContacts /
+    SetExistingContactWildcards are in the contact array after Initialize but gone after the first step (two-sphere
+    probe, 2026-12-10; from reading the source, the loaded pairs keep the island label NULL_BODYID while detected
+    sphere contacts get label 0, so the first contact detection finds no partner for them - not confirmed by a
+    patch). So thornton.cu takes the history over from owner wildcards (RESTART_KEYS): each step every particle
+    names one of its contacts by the partner's owner number + 1 and offers that contact's values. The steps here
+    are RESTART_STEP of a time step long, so the particles stay where they are while part of the contacts still
+    lack their history."""
+    carrier, partner, step = carry_plan(history["A"], history["B"], n_particles)
+    steps = int(step.max()) + 1 if len(step) else 0
+    solver.UpdateStepSize(RESTART_STEP * time_step)
+    for k in range(steps):
+        pick = step == k
+        values = np.zeros((len(RESTART_KEYS), n_particles))
+        values[0, carrier[pick]] = partner[pick] + 1
+        for row, column in zip(values[1:], RESTART_COLUMNS):
+            row[carrier[pick]] = history[column][pick]
+        for name, row in zip(RESTART_KEYS, values):
+            solver.SetOwnerWildcardValue(0, name, row.tolist())
+        solver.DoDynamicsThenSync(RESTART_STEP * time_step)
+    for name in RESTART_KEYS:
+        solver.SetOwnerWildcardValue(0, name, [0.0] * n_particles)
+    solver.UpdateStepSize(time_step)
+    return steps
+
+
 # ------------------------------------------------------------------------------------------ the run
 
 class Run:
@@ -156,9 +250,11 @@ class Run:
         self.time = 0.0
         self.resume = None  # frame number to continue from (main --resume)
         self.restart = None  # saved stage to continue after (main --restart)
+        self.restart_history = None  # its contact history (read_contact_history), when the stage saved contacts
         self.chunks = 0
         self.history = {}
-        self.k_hat = {}  # servo stiffness estimate per wall, kept across stages
+        self.k_hat = {}  # servo stiffness estimate per wall, kept across stages (and --restart: <stage>_walls.yaml)
+        self.servo_dir = {}  # +1 / -1 per wall: its last servo stage that loaded / unloaded (servo_direction)
 
     # ---- set-up
     def build(self):
@@ -199,14 +295,16 @@ class Run:
         solver.SetOutputFormat("CSV")
         if "mesh" in kinds:
             solver.SetMeshUniversalContact(True)
-        thornton = s["contact_model"] == "thornton"
+        self.thornton = thornton = s["contact_model"] == "thornton"
+        self.history_names = HISTORY + (("delta_max",) if thornton else ())
         if s["contact_model"] in ("hertz", "thornton"):
             model = solver.DefineContactForceModel((THORNTON_MODEL if thornton else HERTZ_MODEL)
                                                    .read_text(encoding="utf-8"))
             model.SetMustHaveMatProp({"E", "nu", "CoR", "mu", "Crr"} | ({"plastic_py"} if thornton else set()))
             model.SetMustPairwiseMatProp({"CoR", "mu", "Crr"})
-            model.SetPerContactWildcards({"delta_time", "delta_tan_x", "delta_tan_y", "delta_tan_z"}
-                                         | ({"delta_max"} if thornton else set()))
+            model.SetPerContactWildcards(set(self.history_names))
+            if thornton:
+                model.SetPerOwnerWildcards(set(RESTART_KEYS))
         self.log(f"contact model {s['contact_model']}")
         if thornton:
             used = [p["material"] for p in r["composition"]["powders"].values()] + \
@@ -267,6 +365,8 @@ class Run:
                 batch = solver.AddClumps(deme_t[t.name], xyz)
                 if v0:
                     batch.SetVel(u.to_deme([0, 0, -v0], "velocity"))
+                if thornton:   # used by --restart only (give_back_history); zero otherwise
+                    batch.SetOwnerWildcards({name: [0.0] * len(xyz) for name in RESTART_KEYS})
                 self.batches.append((t, solver.Track(batch), quats))
 
         solver.SetTimeStepSize(u.to_deme(dt, "time"))
@@ -353,9 +453,12 @@ class Run:
     def restart_state(self):
         """Positions from stages/<restart>_clumps.csv, and the time and wall state from <restart>_walls.yaml, to run
         the stages after <restart> (user request 2026-11-10: WSL was restarted by Windows Update in hold_150 of
-        test_ncm70_c2_10mg_40um_step). The stage must have saved clumps and walls. Velocities, spins and the
-        tangential contact history start from zero, as with --resume; execute() holds the walls still for one chunk
-        first so the contact forces build up again before a servo reads its starting pressure."""
+        test_ncm70_c2_10mg_40um_step). The stage must have saved clumps and walls. Velocities and spins start from
+        zero. With contact_model thornton the contact history (delta_max, tangential springs, contact time) is
+        restored when the stage saved contacts as well: read here, given back in restart_settle (restore_history).
+        Without that file, and with the other contact models, it starts from zero, as with --resume.
+        execute() holds the walls still for one chunk first so the contact forces build up again before a servo
+        reads its starting pressure."""
         if any(t.shape.kind != "sphere" for t in self.templates):
             raise RunStopped("--restart needs sphere-only powders (orientations are not restored)")
         names = [st["name"] for st in self.r["stages"]]
@@ -391,22 +494,50 @@ class Run:
         self.restart_rows = lines[:last + 1]   # rows after the saved stage are dropped; the run writes them again
         self.frame = len(list((self.out / "frames").glob("spheres_*.csv")))
         self.next_frame = self.time
+        # contact history, when the stage saved contacts too (2026-12-10, stage 3 of the Thornton work); it goes
+        # back in restart_settle. thornton only: the hand-over is part of thornton.cu
+        self.restart_history, contacts = None, Path(f"{base}_contacts.csv")
+        if self.thornton and contacts.exists():
+            try:
+                self.restart_history = read_contact_history(contacts, self.history_names, self.u)
+            except ValueError as e:
+                self.log(f"warning: --restart: contact history not restored: {e}")
+        if self.restart_history:
+            note = (f"velocities and spins start from zero; the history of the {len(self.restart_history['A'])} "
+                    f"contacts in {contacts.name} is given back")
+        elif self.thornton:
+            note = ("velocities, spins and contact history start from zero (to restore the history the stage must "
+                    "save contacts too)" + PLASTIC_HISTORY_NOTE)
+        else:
+            note = ("velocities, spins and contact history start from zero (contact_model thornton restores the "
+                    "history of a stage that saved contacts)")
         self.log(f"restarting after stage {self.restart} at {self.time * 1e6:.2f} us from {csv.name} and {walls.name}; "
-                 "velocities, spins and contact history start from zero"
-                 + (PLASTIC_HISTORY_NOTE if self.r["solver"]["contact_model"] == "thornton" else ""))
+                 + note)
         return positions
 
     def restore_walls(self):
         """Put the moving walls where <restart>_walls.yaml left them. A one-plane wall goes to its saved coordinate;
-        'sides' (saved: its first plane only) to +-length/2, as its planes move together about the die centre."""
+        'sides' (saved: its first plane only) to +-length/2, as its planes move together about the die centre.
+        Each servo wall also gets back its stiffness estimate and loading direction (2026-12-10; a file saved before
+        that has neither: the estimate then starts from the ceiling and the direction is unknown, as it was)."""
         w = self.restart_walls
         half = {"x_minus": -w["length_x"] / 2, "x_plus": w["length_x"] / 2,
                 "y_minus": -w["length_y"] / 2, "y_plus": w["length_y"] / 2}
+        notes = []
         for name, g in self.walls.items():
             if g.cfg["type"] != "servo":
                 continue
             for p in g.planes:
                 p.teleport(w["walls"][name]["z"] if len(g.planes) == 1 else half[p.face])
+            saved = w["walls"][name]
+            if saved.get("servo_stiffness") is not None:
+                self.k_hat[name] = float(saved["servo_stiffness"])
+            if saved.get("servo_direction"):
+                self.servo_dir[name] = int(saved["servo_direction"])
+            notes.append(f"{name} " + (f"{self.k_hat[name]:.3g} Pa/m" if name in self.k_hat else "not saved (ceiling)")
+                         + {1: ", loading", -1: ", unloading"}.get(self.servo_dir.get(name), ""))
+        if notes:
+            self.log("restart: servo stiffness estimate " + "; ".join(notes))
         self.top_placed = True
 
     # ---- measurements
@@ -572,13 +703,32 @@ class Run:
         return group.plane.position() * float(np.sum(group.plane.normal))
 
     # ---- servo
+    def servo_direction(self, stage, name, target, p_start):
+        """At the start of a servo stage: when the wall turns from loading to unloading or back, drop its stiffness
+        estimate, so that servo_velocity starts again from the ceiling.
+
+        The estimate follows the bed slowly downwards, so after an unloading it is far below the stiffness the bed
+        shows when pressed again: carried into the reload it sent the top wall in at 9 mm/s and to 64.6 MPa for a
+        50 MPa target in the first chunk (1.35e13 Pa/m against 4e14, um_thornton_restart, 2026-12-10; user choice
+        the same day). A stage that starts within SERVO_REVERSAL of its target (a hold) keeps the direction of the
+        stage before it."""
+        change = target - p_start
+        if abs(change) <= SERVO_REVERSAL * max(abs(target), abs(p_start), 1.0):
+            return
+        direction = 1 if change > 0 else -1
+        if self.servo_dir.get(name, direction) != direction and name in self.k_hat:
+            self.log(f"stage {stage['name']}: wall {name} turns to {'loading' if direction > 0 else 'unloading'}; "
+                     f"its servo stiffness estimate ({self.k_hat.pop(name):.3g} Pa/m) starts again from the ceiling")
+        self.servo_dir[name] = direction
+
     def servo_velocity(self, group, motion, m, elapsed, step_time, p0, max_speed, i_max, prev):
         """Inward wall speed for the next chunk, and the stiffness estimate used.
 
         The wall moves gain x (P_set - P) / k in one chunk, k = dP/dx the bed stiffness seen by the wall, so the
         error shrinks by ``gain`` per chunk at any stiffness. (A fixed gain on the pressure error oscillated once the
         bed stiffened: loop gain 2.0 at 20 kPa, 2026-11-02.) k comes from the last chunk's secant; rises are taken at
-        once, falls slowly, so the estimate errs stiff. P_set is taken at the end of the chunk so the wall keeps up
+        once, falls slowly, so the estimate errs stiff (and servo_direction drops it when the wall turns between
+        loading and unloading). P_set is taken at the end of the chunk so the wall keeps up
         with a ramp. Like Aspherix's servo 'auto' mode, the wall may move at max_speed while the bed is unloaded and
         the speed limit shrinks near the target after the ramp.
         ``prev`` is (travel, pressure) when the last command was given, or None."""
@@ -679,13 +829,26 @@ class Run:
             if self.meshes:
                 files[Path(base + "_meshes.vtk")] = self.solver.WriteMeshFile
         if "contacts" in what:
-            files[Path(base + "_contacts.csv")] = self.solver.WriteContactFile
+            # every pair DEME tracks, then drop_idle_pairs: DEME's own writer leaves out a contact without force, but
+            # one resting in its plastic dent still carries delta_max and --restart needs it
+            files[Path(base + "_contacts.csv")] = lambda path: self.solver.WriteContactFile(path, -1.0)
         self.write_files(files)
         if "contacts" in what:
+            self.solver.WaitForPendingOutput()
+            kept, idle = drop_idle_pairs(base + "_contacts.csv", self.history_names)
+            if idle:
+                self.log(f"stage {stage['name']}: {idle} of {kept} saved contacts carry no force (history only)")
             self.save_stress(stage, base)
+            if self.thornton:
+                self.save_plastic(stage, base)
         if "walls" in what:
             walls = {n: {"z": m[f"{n}_z"], "force": m[f"{n}_force"], "pressure": m[f"{n}_pressure"]}
                      for n in self.walls}
+            for n in self.walls:   # the servo's state, so that --restart continues as the run would have
+                if n in self.k_hat:
+                    walls[n]["servo_stiffness"] = float(self.k_hat[n])
+                if n in self.servo_dir:
+                    walls[n]["servo_direction"] = int(self.servo_dir[n])
             Path(str(base) + "_walls.yaml").write_text(
                 yaml.safe_dump({"time": self.time, "bed_height": m["bed_height"], "length_x": m["length_x"],
                                 "length_y": m["length_y"], "pressure_mean": m["pressure_mean"],
@@ -712,6 +875,36 @@ class Run:
         self.log(f"stage {stage['name']}: particle stress (volume-weighted mean) pressure {s['pressure'] / 1e6:.4g} "
                  f"MPa, von Mises {s['von_mises'] / 1e6:.4g} MPa (median {s['von_mises_median'] / 1e6:.4g}), "
                  f"sigma_zz {s['sigma_zz'] / 1e6:.4g} MPa")
+
+    def save_plastic(self, stage, base):
+        """<stage>_plastic.csv: the Thornton state of every sphere contact just saved (demekit.plastic): overlap,
+        delta_max, residual overlap delta_p, contact radius and area. Sphere centres from the sphere VTK when this
+        stage wrote one, else from the trackers (single spheres only)."""
+        clumps = any(t.shape.kind != "sphere" for t, _, _ in self.batches)
+        if self.meshes or (clumps and not Path(base + "_spheres.vtk").exists()):
+            self.log(f"stage {stage['name']}: plastic contact state skipped (no meshes; clumps need save: clumps)")
+            return
+        self.solver.WaitForPendingOutput()
+        if Path(base + "_spheres.vtk").exists():
+            xyz, r = read_spheres_vtk(base + "_spheres.vtk")
+        else:
+            pos = [np.asarray(tr.Positions(), float) * self.u.units["length"] for _, tr, _ in self.batches]
+            xyz = np.concatenate(pos)
+            r = np.concatenate([np.full(len(x), t.diameter / 2) for (t, _, _), x in zip(self.batches, pos)])
+        powders = self.r["composition"]["powders"]
+        index, materials = material_numbers([powders[t.powder]["material"] for t, _, _ in self.batches],
+                                            [g.cfg["material"] for g in self.walls.values()])
+        sphere_material = np.concatenate([
+            np.full(t.count * (len(t.shape.spheres) if t.shape.kind == "clump" else 1),
+                    index[material_key(powders[t.powder]["material"])]) for t, _, _ in self.batches])
+        planes = [{"normal": p.normal, "coordinate": p.position(), "material": index[material_key(g.cfg["material"])]}
+                  for g in self.walls.values() for p in g.planes]
+        try:
+            s = stage_plastic(base, xyz, r, sphere_material, materials, planes)
+        except ValueError as e:
+            self.log(f"warning: stage {stage['name']}: plastic contact state not saved: {e}")
+            return
+        self.log(f"stage {stage['name']}: plastic state of {describe(s)}")
 
     # ---- conditions
     def check(self, cond, ctx):
@@ -777,6 +970,9 @@ class Run:
             self.top_placed = True
         m = self.measure()
         p0 = {n: m[f"{n}_pressure"] for n in groups}
+        for name, motion in motions.items():
+            if motion["kind"] in ("servo", "hold"):
+                self.servo_direction(stage, name, motion["pressure"], p0[name])
         x0 = {n: self.travel(g) for n, g in groups.items()}
         l0 = {n: self.axis_length(g, m) for n, g in groups.items()}
         vol0 = m["volume"]
@@ -893,6 +1089,30 @@ class Run:
                 raise RunStopped(f"stage {stage['name']} hit max_time without meeting its conditions")
             self.log(f"warning: stage {stage['name']} hit max_time without meeting its conditions")
 
+    def restore_history(self):
+        """Give the saved contacts their history back (give_back_history), then count how many have it: a contact
+        file written now must show the saved delta_max (or more, where the overlap is now larger)."""
+        h, n = self.restart_history, sum(t.count for t in self.templates)
+        steps = give_back_history(self.solver, h, n, self.u.to_deme(self.dt, "time"))
+        check = self.out / "stages" / f"{self.restart}_restart_check.csv"
+        self.write_files({check: lambda path: self.solver.WriteContactFile(path, -1.0)})
+        self.solver.WaitForPendingOutput()
+        now = read_contact_history(check, self.history_names, self.u)
+        check.unlink()
+        width = int(max(h["B"].max(initial=0), now["B"].max(initial=0))) + 1
+        order = np.argsort(now["A"] * width + now["B"])
+        keys = (now["A"] * width + now["B"])[order]
+        at = np.searchsorted(keys, h["A"] * width + h["B"])
+        found = (at < len(keys)) & (keys[np.minimum(at, len(keys) - 1)] == h["A"] * width + h["B"]) \
+            if len(keys) else np.zeros(len(h["A"]), bool)
+        got = now["delta_max"][order][np.minimum(at, max(len(keys) - 1, 0))] if len(keys) else np.zeros(len(h["A"]))
+        back = found & (got >= h["delta_max"] * (1 - 1e-5))
+        self.log(f"restart: contact history given back to {int(back.sum())} of {len(back)} saved contacts in {steps} "
+                 f"steps of {RESTART_STEP:g} x the time step ({int((~found).sum())} of them are no longer in contact)")
+        if back.sum() < 0.99 * len(back):
+            self.log(f"warning: --restart: {len(back) - int(back.sum())} saved contacts did not get their history "
+                     f"back; {self.restart}_contacts.csv may not belong to the saved clumps")
+
     def restart_settle(self):
         """One chunk with every wall held still, so the contact forces of the restored bed build up again (the
         contact accelerations read zero before the first step) before the next stage reads its starting pressures."""
@@ -901,6 +1121,8 @@ class Run:
             for p in g.planes:
                 if g.cfg["type"] == "servo":
                     p.set_velocity(0.0)
+        if self.restart_history:
+            self.restore_history()
         self.solver.DoDynamicsThenSync(self.u.to_deme(chunk, "time"))
         self.time += chunk
         m = self.measure()
@@ -942,7 +1164,9 @@ def main(argv=None):
                              "(fill stages, sphere powders; velocities and contact history restart at zero)")
     parser.add_argument("--restart", metavar="STAGE",
                         help="Continue a run in its own folder with the stages after STAGE, from the clumps and walls "
-                             "that STAGE saved (sphere powders; velocities and contact history restart at zero)")
+                             "that STAGE saved (sphere powders; velocities restart at zero; with contact_model "
+                             "thornton the contact history is restored if STAGE saved contacts too, else it "
+                             "restarts at zero)")
     args = parser.parse_args(argv)
     if args.resume is not None and args.restart is not None:
         print("use --resume or --restart, not both")

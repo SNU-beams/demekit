@@ -9,6 +9,7 @@ materials:
         CoR: 0.3
         mu: 0.3
         Crr: 0.0     # 0.1 → 0 (2026-11-03): DEME 기본 구름 저항이 200 MPa 에서 회전 떨림을 만듦, 정규화 모델 전까지
+        plastic: {py: "2 GPa"}   # lib/mat/LPSCl_C8.yaml 과 같은 값 (2026-12-10, 근거는 그 파일 주석)
     SUS304:
         density: "7.93 g/cm^3"
         E: "200 GPa"

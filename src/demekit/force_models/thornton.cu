@@ -17,6 +17,11 @@
 // CoR-based ratio. Between delta_p and zero overlap the force and the tangential history are zero but delta_max is
 // kept; at zero overlap DEME drops the contact and all history. Contacts without a sphere stay elastic (area-based a).
 // No tensile cut-off, as in hertz_rstar.cu.
+// Owner wildcards restart_* (2026-12-10) are how run.py --restart gives a saved contact its history back: DEME
+// 3.0.19 loses contact wildcards loaded with SetExistingContactWildcards at the first step, so each particle
+// carries one of its contacts per time step, named by restart_partner = the other owner's number + 1 (0: none),
+// and the contact takes the values over (run.give_back_history). They are zero in any other run and play no part
+// in the law.
 
 if (overlapDepth > 0) {
     // Material properties
@@ -34,6 +39,19 @@ if (overlapDepth > 0) {
         Crr_cnt = Crr[bodyAMatType][bodyBMatType];
         // limiting contact pressure: the softer material yields
         py_cnt = fminf(plastic_py[bodyAMatType], plastic_py[bodyBMatType]);
+    }
+
+    // --restart: take the saved history over from the particle that carries it for this contact (see the top)
+    {
+        const bool fromA = restart_partner[AOwner] == (float)(BOwner + 1);
+        if (fromA || restart_partner[BOwner] == (float)(AOwner + 1)) {
+            const deme::bodyID_t carrier = fromA ? AOwner : BOwner;
+            delta_max = restart_dmax[carrier];
+            delta_time = restart_time[carrier];
+            delta_tan_x = restart_tan_x[carrier];
+            delta_tan_y = restart_tan_y[carrier];
+            delta_tan_z = restart_tan_z[carrier];
+        }
     }
 
     // We also need the relative velocity between A and B in global frame to use in the damping terms
