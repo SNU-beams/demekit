@@ -1,0 +1,67 @@
+# 입도 세 가지 x 110-220-330-440 MPa 시험 (2026-12-11 사용자 "테스트부터 할래. 0.5GPa로 110MPa, 220MPa, 330MPa, 440MPa
+# 누르고 싶다. cond2, cond3, 그 중간 gsd 이렇게 총 3개"): cond2 분말, Thornton p_y 0.5 GPa 로 단계 가압.
+#   bash tests/gsd_press/run.sh        (순서와 서버 경로는 그 파일 머리말)
+# 충전은 하지 않는다: tests/py_sweep/run/c2_fill.yaml 런 폴더의 사본에서 --restart approach 로 시작 (run.sh). fill, approach 단계는 이름과
+# 입자 구성을 맞추기 위해 그 c2_fill.yaml 과 같게 적어 둔 것이고, 실제 충전은 그 런의 재료(p_y 2 GPa)로 된 것.
+# 세 가압 런(c2_press, c3_press, mid_press)은 분말과 이름만 다름 (c2 만 bin_size 7: 그 분말에서만 확인한 값).
+# 가압: 단계마다 110 MPa 를 1.1 ms 에 (100 MPa/ms, lib/run/test_c2_step440.yaml 과 같음), 도달 조건은 목표의 99 % + 안정.
+# 유지: 1 ms 가 지나고 압력이 목표의 99 % 이상이면 끝남, 길어도 3 ms. p_y 스윕의 0.5 GPa 런에서 유지가 목표보다 낮은
+# 압력으로 끝난 적이 있어(hold_100 이 84.3 MPa, 원인 미확인) 둔 조건: 그러면 유지가 길어지고, 3 ms 에도 안 되면 경고를
+# 남기고 다음 단계로 간다.
+meta:
+    name: gsd_press_c2
+    description: "입도 시험: cond2 분말 (30x30 um, 5 mg/cm^2), 일축 110-220-330-440 MPa, Thornton p_y 0.5 GPa (밀도 x1e4)"
+    seed: 12515
+
+libraries:
+    {mat: ../../py_sweep/mat_py0p5GPa, powder: ../../../lib/powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05
+    contact_model: thornton
+    bin_size: 7     # contact bins fixed at 7 x the smallest radius: 7 % faster with this powder (H100, 2026-12-11)
+
+composition:
+    powders:
+        LPSCl_req_c2: {mass_fraction: 1.0}
+    amount: {solid_volume: "23684 um^3"}   # 5 mg/cm^2 x 30x30 um / 1.9 g/cm^3
+
+domain:
+    shape: box
+    size: ["30 um", "30 um", "300 um"]
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}
+      until: {settled: {speed: "0.1 mm/s", window: "500 us"}}
+      max_time: "50 ms"
+      frames: {every: "1 ms"}
+      save: [clumps, contacts, walls]
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}, save: [clumps, contacts, walls]}
+    - {name: load_110, wall: top, motion: {servo: "110 MPa", ramp: "1.1 ms"}, until: {all: [{pressure: ">= 108.9 MPa"}, {stable: true}]}}
+    - {name: hold_110, wall: top, motion: {hold: "110 MPa"}, until: {all: [{time: "1 ms"}, {pressure: ">= 108.9 MPa"}]}, max_time: "3 ms", save: [clumps, contacts, walls]}
+    - {name: load_220, wall: top, motion: {servo: "220 MPa", ramp: "1.1 ms"}, until: {all: [{pressure: ">= 217.8 MPa"}, {stable: true}]}}
+    - {name: hold_220, wall: top, motion: {hold: "220 MPa"}, until: {all: [{time: "1 ms"}, {pressure: ">= 217.8 MPa"}]}, max_time: "3 ms", save: [clumps, contacts, walls]}
+    - {name: load_330, wall: top, motion: {servo: "330 MPa", ramp: "1.1 ms"}, until: {all: [{pressure: ">= 326.7 MPa"}, {stable: true}]}}
+    - {name: hold_330, wall: top, motion: {hold: "330 MPa"}, until: {all: [{time: "1 ms"}, {pressure: ">= 326.7 MPa"}]}, max_time: "3 ms", save: [clumps, contacts, walls]}
+    - {name: load_440, wall: top, motion: {servo: "440 MPa", ramp: "1.1 ms"}, until: {all: [{pressure: ">= 435.6 MPa"}, {stable: true}]}}
+    - {name: hold_440, wall: top, motion: {hold: "440 MPa"}, until: {all: [{time: "1 ms"}, {pressure: ">= 435.6 MPa"}]}, max_time: "3 ms", save: [clumps, contacts, walls]}

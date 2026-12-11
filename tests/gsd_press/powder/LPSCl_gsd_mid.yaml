@@ -1,0 +1,18 @@
+# cond2 와 cond3 사이의 입도 (2026-12-11 사용자 "cond2, cond3, 그 중간 gsd"; tests/gsd_press/run.sh).
+# lib/powder/LPSCl_request.yaml 의 두 분말에 demekit 이 맞춘 로그정규 (부피 기준):
+#   cond2  중앙값 1.165 um, gsd 2.403        cond3  중앙값 1.155 um, gsd 1.506
+# 중간 = 두 분포의 ln d 평균과 표준편차를 각각 평균한 것 (중앙값·gsd 의 기하평균): 중앙값 1.1601 um, gsd 1.9025
+#   → d10 0.509, d90 2.645 um. (gsd 를 산술평균하면 1.955: 다르게 정하려면 아래 두 값만 바꾸면 됨.)
+# 하한·상한·구간 수는 cond2 와 같음 (cond3 의 상한 8.95 um 는 그 분포의 계산 범위가 거기서 끝나서 정한 값).
+# 0.3 um 아래로 잘리는 부피: cond2 6.1 %, 중간 1.8 %, cond3 0.05 %.
+version: 1
+powders:
+  LPSCl_gsd_mid:
+    material: LPSCl_C8
+    lognormal: {d50: "1.1601 um", gsd: 1.9025}
+    d_min: "0.3 um"
+    d_max: "11 um"
+    n_bins: 6
+    bin_mode: equal_volume
+    shape:
+        type: sphere
