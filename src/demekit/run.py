@@ -15,6 +15,8 @@ Output folder:
                       <stage>_stress.csv (per-particle pressure and von Mises, demekit.stress), also in the VTK, and
                       with contact_model thornton <stage>_plastic.csv (per-contact plastic state, demekit.plastic)
   run_log.txt         stage summaries and warnings
+The sphere, clump and stress files carry a ``material`` number per particle: the index into ``materials:`` of
+templates.yaml (demekit.labels).
 
 Contact law: DEME's Hertz-Mindlin with the material E, nu, CoR, mu, Crr and, with solver.contact_model hertz (default),
 the Hertz contact radius sqrt(R* delta) instead of DEME's geometric one (force_models/hertz_rstar.cu). With
@@ -38,12 +40,13 @@ import yaml
 from scipy.spatial import cKDTree
 
 from .config import ConfigError, load_run, save_resolved
+from .labels import label_file
 from .plastic import describe, material_key, material_numbers, read_contact_rows, stage_plastic
 from .psa import PSAError, allocate, report
 from .scaling import CSV_COLUMNS, DemeUnits
 from .shapes import UNIT_VOLUME, ShapeError
 from .stress import read_spheres_vtk, stage_stress
-from .templates import build_templates, load_into_solver, load_materials, save_templates
+from .templates import build_templates, load_into_solver, load_materials, material_names, save_templates
 from .units import compare
 from .walls import WALL_FAMILY_BASE, WallGroup, face_area
 
@@ -78,6 +81,9 @@ SUPPORT_MIN = 0.95      # a fill stage counts as stable only once the walls carr
                         # (mean over the stable window)
 VRMS_FREE = 1e-2        # vrms auto, unloaded: this x sqrt(g d50) (the speed of a d50 fall over d50 is ~1.4 sqrt(g d50))
 VRMS_LOADED = 1e-4      # vrms auto, loaded: this x sqrt(P / rho), i.e. kinetic pressure rho v^2 < 1e-8 P
+# contact margin (see margin_velocity)
+MARGIN_FRACTION = 0.04  # margin_velocity auto: this x smallest radius / Rayleigh time
+DEME_MARGIN = 3.0       # DEME's own base velocity for the contact margin, in DEME velocity units
 
 
 class RunStopped(RuntimeError):
@@ -107,6 +113,17 @@ def rayleigh_step(templates, mats, fraction):
         G = m["E"] / (2 * (1 + m["nu"]))
         best = min(best, math.pi * smallest_radius(t) * math.sqrt(m["density"] / G) / (0.1631 * m["nu"] + 0.8766))
     return fraction * best
+
+
+def margin_velocity(templates, mats, units):
+    """Base velocity of DEME's contact margin for ``margin_velocity: auto`` (m/s): MARGIN_FRACTION x smallest radius /
+    Rayleigh time, never above DEME's own. DEME lists as potential contacts all pairs within (particle speed + this)
+    x step x ~45 steps of each sphere. Its fixed 3 m/s suits real densities; with density x1e4 the step is 100x
+    longer, and in the c2 LPSCl run the margin was 183 nm on spheres of radius 208 nm: 1.05e6 pairs in the force
+    kernel for 3.3e5 contacts. This rule gives 0.3 m/s there: 4.6e5 pairs, 17.9 instead of 26.9 s a chunk, same solid
+    fraction, wall pressures and stress at 20 MPa; so did 0.05 m/s (2026-12-11)."""
+    r_min = min(smallest_radius(t) for t in templates)
+    return min(MARGIN_FRACTION * r_min / rayleigh_step(templates, mats, 1.0), units.to_si(DEME_MARGIN, "velocity"))
 
 
 def random_loose(templates, size, loose_fraction, rng):
@@ -152,6 +169,32 @@ def random_loose(templates, size, loose_fraction, rng):
         else:
             raise RunStopped(f"could not place all particles at loose_fraction {loose_fraction}; lower it")
     return out, height
+
+
+def lens_volume(xyz, r):
+    """Total volume of the sphere-sphere overlap lenses (m^3) for centres ``xyz`` and radii ``r``.
+    The neighbour search runs per pair of size classes (radii within a factor 1.26) with that pair's own reach. One
+    search at the largest diameter listed 5.2e7 pairs to find the 3.3e5 overlapping ones among 135,713 spheres with a
+    9x size range: 4.4 s of every chunk against 0.13 s, same value to 2e-16 (2026-12-11)."""
+    cls = np.floor(np.log(r / r.min()) / np.log(1.26) + 1e-9).astype(int)
+    groups = [np.flatnonzero(cls == c) for c in np.unique(cls)]
+    trees = [cKDTree(xyz[g]) for g in groups]
+    total = 0.0
+    for a, (ga, ta) in enumerate(zip(groups, trees)):
+        for gb, tb in zip(groups[a:], trees[a:]):
+            if ga is gb:
+                pairs = ta.query_pairs(2 * r[ga].max(), output_type="ndarray")
+                i, j = ga[pairs[:, 0]], ga[pairs[:, 1]]
+                d = np.linalg.norm(xyz[i] - xyz[j], axis=1)
+            else:
+                near = ta.sparse_distance_matrix(tb, r[ga].max() + r[gb].max(), output_type="ndarray")
+                i, j, d = ga[near["i"]], gb[near["j"]], near["v"]
+            r1, r2 = r[i], r[j]
+            hit = d < r1 + r2
+            d, r1, r2 = d[hit], r1[hit], r2[hit]
+            total += float(np.sum(np.pi * (r1 + r2 - d) ** 2 * (d ** 2 + 2 * d * (r1 + r2) - 3 * (r1 - r2) ** 2)
+                                  / (12 * d)))
+    return total
 
 
 def random_quats(n, rng):
@@ -255,6 +298,7 @@ class Run:
         self.history = {}
         self.k_hat = {}  # servo stiffness estimate per wall, kept across stages (and --restart: <stage>_walls.yaml)
         self.servo_dir = {}  # +1 / -1 per wall: its last servo stage that loaded / unloaded (servo_direction)
+        self.label_warned = set()  # reasons a file got no material column, already logged
 
     # ---- set-up
     def build(self):
@@ -378,6 +422,25 @@ class Run:
         if s.get("error_out_velocity") is not None:
             solver.SetErrorOutVelocity(u.to_deme(s["error_out_velocity"], "velocity"))
         solver.SetExpandSafetyType("auto")
+        # both only change the speed (see config.py); the second is checked for spheres only
+        collect = s.get("collect_forces_in_kernel")
+        if collect is None:
+            collect = kinds == {"sphere"}
+        solver.SetGPUTimersEnabled(s["gpu_timers"])
+        solver.SetCollectAccRightAfterForceCalc(collect)
+        self.log(f"contact forces collected in the force kernel: {'yes' if collect else 'no'}; "
+                 f"GPU timers {'on' if s['gpu_timers'] else 'off'}")
+        margin = s["margin_velocity"]
+        if margin == "auto":   # checked for spheres only
+            margin = margin_velocity(self.templates, self.mats_cfg, u) if kinds == {"sphere"} else None
+        if margin is not None:
+            solver.SetExpandSafetyAdder(u.to_deme(margin, "velocity"))
+        if s.get("bin_size") is not None:
+            solver.SetInitBinSizeAsMultipleOfSmallestSphere(s["bin_size"])
+            solver.DisableAdaptiveBinSize()
+        self.log("contact margin velocity " + ("DEME's own" if margin is None else f"{margin:.3g} m/s")
+                 + ("; contact bins adaptive" if s.get("bin_size") is None
+                    else f"; contact bins {s['bin_size']:g} x the smallest radius"))
         self.ke = solver.CreateInspector("clump_kinetic_energy")
         self.mass = solver.CreateInspector("clump_mass")
         self.vmax = solver.CreateInspector("clump_max_absv")
@@ -603,12 +666,7 @@ class Run:
         pos = [np.asarray(tr.Positions(), float) * self.u.units["length"] for _, tr, _ in self.batches]
         xyz = np.concatenate(pos)
         r = np.concatenate([np.full(len(x), t.diameter / 2) for (t, _, _), x in zip(self.batches, pos)])
-        pairs = cKDTree(xyz).query_pairs(2 * r.max(), output_type="ndarray")
-        r1, r2 = r[pairs[:, 0]], r[pairs[:, 1]]
-        d = np.linalg.norm(xyz[pairs[:, 0]] - xyz[pairs[:, 1]], axis=1)
-        hit = d < r1 + r2
-        d, r1, r2 = d[hit], r1[hit], r2[hit]
-        lens = np.pi * (r1 + r2 - d) ** 2 * (d ** 2 + 2 * d * (r1 + r2) - 3 * (r1 - r2) ** 2) / (12 * d)
+        lens = lens_volume(xyz, r)
         caps = 0.0
         for g in self.walls.values():
             for p in g.planes:
@@ -616,7 +674,7 @@ class Run:
                 cut = np.minimum(r - (xyz[:, axis] - p.position()) * p.normal[axis], 2 * r)   # cap height beyond it
                 k = cut > 0
                 caps += float(np.sum(np.pi * cut[k] ** 2 * (3 * r[k] - cut[k]) / 3))
-        return float(lens.sum()) + caps
+        return lens + caps
 
     def die_widths(self):
         """Current (Lx, Ly): between the x / y side planes where both exist (they may move), else the domain size."""
@@ -796,17 +854,21 @@ class Run:
                                for c in self.ts_cols) + "\n")
 
     def write_files(self, files):
-        """Write DEME output files ({path: DEME writer}) and convert them to SI."""
+        """Write DEME output files ({path: DEME writer}), convert them to SI and add the material number of every
+        particle to the sphere and clump files (demekit.labels)."""
         for path, writer in files.items():
             writer(str(path))
-        if self.u.length == 1.0:
-            return
         self.solver.WaitForPendingOutput()  # DEME may write in the background
         for path in files:
-            if path.suffix == ".vtk":
-                self.u.vtk_to_si(path)
-            else:
-                self.u.csv_to_si(path)
+            if self.u.length != 1.0:
+                if path.suffix == ".vtk":
+                    self.u.vtk_to_si(path)
+                else:
+                    self.u.csv_to_si(path)
+            why = label_file(path, self.templates)
+            if why and why not in self.label_warned:   # once per reason, not once per frame
+                self.label_warned.add(why)
+                self.log(f"warning: {path.name}: material not added: {why}")
 
     def write_frame(self):
         files = {self.out / "frames" / f"spheres_{self.frame:04d}.csv": self.solver.WriteSphereFile}
@@ -862,13 +924,16 @@ class Run:
             self.log(f"stage {stage['name']}: particle stress skipped (spheres only)")
             return
         self.solver.WaitForPendingOutput()
-        xyz = r = None
+        xyz = r = material = None
         if not Path(base + "_spheres.vtk").exists():
             pos = [np.asarray(tr.Positions(), float) * self.u.units["length"] for _, tr, _ in self.batches]
             xyz = np.concatenate(pos)
             r = np.concatenate([np.full(len(x), t.diameter / 2) for (t, _, _), x in zip(self.batches, pos)])
+            names = material_names(self.templates)
+            material = np.concatenate([np.full(len(x), names.index(t.material))
+                                       for (t, _, _), x in zip(self.batches, pos)])
         try:
-            s = stage_stress(base, xyz, r)
+            s = stage_stress(base, xyz, r, material)
         except ValueError as e:
             self.log(f"warning: stage {stage['name']}: particle stress not saved: {e}")
             return

@@ -387,6 +387,10 @@ um_thornton_thick_py1GPa 결과(1200 입자, p_y 1 GPa 시험값) 사본에서 �
 | `save: contacts` | `<단계>_contacts.csv` (접촉 종류, A, B, A가 받는 힘 f, 접촉점 X, 법선 n, 접선 변위, 접촉 시간, thornton 은 `delta_max`; 힘 0 이어도 이력이 있는 접촉 포함, §11) + **입자 응력** `<단계>_stress.csv`, VTK에 `pressure`·`von_mises` 배열 (S, 구만) + thornton 은 **접촉별 소성 상태** `<단계>_plastic.csv` (§11) |
 | `save: walls` | `<단계>_walls.yaml` (벽 위치·힘·압력, φ, φ_net; 서보 벽은 `servo_stiffness` = k̂, `servo_direction` = +1 가압 / −1 제하, §5) |
 
+**재료 번호** (2026-12-09): 구 CSV(frames), `_clumps.csv`, `_stress.csv`의 마지막 열과 `_spheres.vtk`의 배열 `material`.
+번호는 `templates.yaml` 맨 위 `materials:` 목록의 순서(0부터). DEME가 쓴 파일에 demekit이 덧붙임(`labels.py`):
+행 순서가 템플릿 순서와 맞는지 반지름·clump_type 개수로 확인하고, 안 맞으면 붙이지 않고 로그에 경고. 메쉬 입자는 제외.
+
 입자 응력: σ = (1/V) Σ r ⊗ f (Love–Weber, 대칭화), p = −tr σ / 3 (압축 +), σ_vM = √(3/2 s:s).
 입자 내부 평균이라 접촉점 국부 최대보다 작고, 탄성 접촉이라 항복으로 잘리지 않음.
 

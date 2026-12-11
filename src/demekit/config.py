@@ -581,6 +581,22 @@ RUN = {
         "contact_model": _choice("hertz", "deme", "thornton", default="hertz"),
         "max_velocity": F("velocity"),
         "error_out_velocity": F("velocity"),
+        # DEME's per-section GPU timers (what ShowTimingStats prints); demekit does not read them and with them off the
+        # stepping was 21% faster (135,713 spheres, H100, 2026-12-11), so they are on only when asked for
+        "gpu_timers": F("bool", default=False),
+        # contact forces summed onto the particles inside the force kernel instead of in a separate pass: 9% faster
+        # with the same packing and wall pressures (same run). Left out = on for sphere-only runs, the only case
+        # checked, off for clumps and mesh particles
+        "collect_forces_in_kernel": F("bool"),
+        # base velocity of DEME's contact margin: contacts are searched within (particle speed + this) x step x ~45
+        # steps of every sphere. auto = 0.04 x smallest radius / Rayleigh time, at most DEME's own 3 m/s, for
+        # sphere-only runs (run.margin_velocity: with density x1e4 DEME's 3 m/s tripled the candidate pairs); clumps
+        # and mesh particles keep DEME's own
+        "margin_velocity": F(_either("auto", "velocity"), default="auto"),
+        # contact-detection bin size as a multiple of the smallest sphere radius, adaptive bin size off. Left out =
+        # DEME adapts it: in the c2 LPSCl run it wandered 5..64 length units and 7 was 7% faster (2026-12-11, that
+        # powder only)
+        "bin_size": F("dimensionless"),
     }), True),
     "composition": F(_sub({
         "powders": F("any", True),
@@ -1022,7 +1038,7 @@ def load_run(path):
     stages = _stages(check, raw.get("stages"), walls, run.get("defaults", {}), powders) if "stages" in raw else []
 
     solver = run.get("solver", {})
-    for key in ("step_size", "step_fraction"):
+    for key in ("step_size", "step_fraction", "margin_velocity", "bin_size"):
         if isinstance(solver.get(key), float) and solver[key] <= 0:
             check.error(f"solver.{key}", "must be positive")
 
