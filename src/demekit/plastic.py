@@ -2,8 +2,9 @@
 
     python -m demekit.plastic <run output folder> [stage ...]
 
-reads stages/<stage>_contacts.csv, <stage>_spheres.vtk and <stage>_walls.yaml plus the run's resolved_config.yaml and
-templates.yaml, and writes stages/<stage>_plastic.csv (SI), one row per sphere-sphere (SS) and sphere-wall (SA) contact:
+reads stages/<stage>_contacts.csv, <stage>_spheres.vtk, <stage>_clumps.csv and <stage>_walls.yaml plus the run's
+resolved_config.yaml and templates.yaml, and writes stages/<stage>_plastic.csv (SI), one row per sphere-sphere (SS) and
+sphere-wall (SA) contact:
 
     geoA, geoB    sphere numbers as in the contact file; geoB of an SA row is the wall plane
     state         elastic    never pressed past the yield overlap delta_y
@@ -22,8 +23,12 @@ The run writes the same file at every stage whose save has contacts (user reques
 work). The equations are those of force_models/thornton.cu (Thornton 1997) in double precision: thornton() below;
 tests/thornton_restart_test.py compares the two.
 
-Precision: DEME writes positions in single precision, so delta is good to about 1e-11 m (overlaps here are nm); a
-contact counts as on the envelope when delta is within DELTA_TOL of delta_max.
+Precision: a contact counts as on the envelope when delta is within DELTA_TOL of delta_max, so delta must be good
+to well below that. DEME holds positions in single precision: about 4e-12 m in a bed 40 um tall, and the clump CSV
+keeps all of it. The sphere VTK has only 6 digits, 1e-10 m for a coordinate above 10 um: read from it, 19% of the
+contacts of a 30x30 um bed came out more than DELTA_TOL too small and counted as unloaded (found 2026-12-10). So the
+centres come from the clump CSV (sphere_centres); with multi-sphere clumps only the VTK has them and the split
+between plastic and unloaded is that uncertain.
 """
 
 import csv
@@ -37,7 +42,7 @@ from .stress import read_spheres_vtk
 from .walls import face_geometry
 
 STATES = ("elastic", "plastic", "unloaded", "open")
-DELTA_TOL = 2e-11   # m: delta read from the files is this uncertain (single-precision positions of um particles)
+DELTA_TOL = 2e-11   # m: delta within this of delta_max counts as on the envelope (see Precision above)
 COLUMNS = ("delta", "delta_max", "delta_y", "delta_p", "radius", "area", "f_n", "f_law")
 
 
@@ -75,6 +80,23 @@ def thornton(delta, delta_max, e_star, r_star, py):
 
 def effective_modulus(e_a, nu_a, e_b, nu_b):
     return 1.0 / ((1 - nu_a ** 2) / e_a + (1 - nu_b ** 2) / e_b)
+
+
+def sphere_centres(base):
+    """Centre and radius of every sphere of a saved stage (``base`` = stages/<stage>). Radii and order from
+    <base>_spheres.vtk; the centres from <base>_clumps.csv when it lists the same spheres (every particle a single
+    sphere), because the VTK positions are too coarse for the overlap (Precision, at the top)."""
+    xyz, r = read_spheres_vtk(str(base) + "_spheres.vtk")
+    clumps = Path(str(base) + "_clumps.csv")
+    if clumps.exists():
+        with open(clumps, newline="", encoding="utf-8") as fh:
+            rows = list(csv.reader(fh))
+        if len(rows) - 1 == len(r):
+            columns = [rows[0].index(c) for c in ("X", "Y", "Z")]
+            fine = np.array([[float(row[i]) for i in columns] for row in rows[1:]])
+            if np.abs(fine - xyz).max() <= 1e-5 * np.abs(xyz).max():   # the same spheres in the same order
+                return fine, r
+    return xyz, r
 
 
 def read_contact_rows(path):
@@ -242,8 +264,7 @@ def main(folder, stages=()):
     for stage in stages:
         base = folder / "stages" / stage
         try:
-            xyz, r = read_spheres_vtk(str(base) + "_spheres.vtk")
-            s = stage_plastic(base, xyz, r, *run_inputs(folder, stage))
+            s = stage_plastic(base, *sphere_centres(base), *run_inputs(folder, stage))
         except (ValueError, FileNotFoundError) as e:
             print(f"{stage}: skipped: {e}")
             continue

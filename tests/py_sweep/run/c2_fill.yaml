@@ -1,0 +1,55 @@
+# p_y 스윕 (2026-12-11 사용자 "스윕을 서버 gpu로", "만들기"): 충전 + 접근만. 네 가압 런(c2_py*.yaml)이 이 상태에서 시작한다.
+#   bash tests/py_sweep/run.sh        (순서와 서버 경로는 그 파일 머리말)
+# 층은 lib/run/test_c2_5mg_30um_step10_py2GPa.yaml 과 같음: cond2 분말, 30x30 um, 5 mg/cm^2, seed 12515, 밀도 x1e4.
+# 충전은 라이브러리 재료(p_y 2 GPa)로 한다. 밀도 x1e4 에서는 낙하 충돌이 실제보다 1e4 배 무거워서, 낮은 p_y 로 충전하면
+# 충돌마다 소성이 생겨 p_y 마다 다른 층에서 시작하게 됨 → 같은 층을 네 p_y 로 누르기 위해 충전을 따로 둠.
+# approach 가 clumps, contacts, walls 를 저장하므로 --restart approach 가 접촉 이력까지 되돌린다 (rules.md §11).
+meta:
+    name: py_sweep_c2_fill
+    description: "p_y 스윕의 공통 충전: cond2 분말 (30x30 um, 5 mg/cm^2), Thornton p_y 2 GPa (밀도 x1e4), 충전 + 접근"
+    seed: 12515
+
+libraries:
+    {mat: ../../../lib/mat_dscale, powder: ../../../lib/powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05
+    contact_model: thornton
+    bin_size: 7     # contact bins fixed at 7 x the smallest radius: 7 % faster with this powder (H100, 2026-12-11)
+
+composition:
+    powders:
+        LPSCl_req_c2: {mass_fraction: 1.0}
+    amount: {solid_volume: "23684 um^3"}   # 5 mg/cm^2 x 30x30 um / 1.9 g/cm^3
+
+domain:
+    shape: box
+    size: ["30 um", "30 um", "300 um"]
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}
+      until: {settled: {speed: "0.1 mm/s", window: "500 us"}}
+      max_time: "50 ms"
+      frames: {every: "1 ms"}
+      save: [clumps, contacts, walls]
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}, save: [clumps, contacts, walls]}

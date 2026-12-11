@@ -1,0 +1,64 @@
+# 서보 첫 가압 시험 (2026-12-11): 느슨한 층을 처음 누를 때 벽 압력이 목표를 넘는지 본다.
+# um_thornton_restart 와 같은 계(1200 입자, py 1 GPa 시험값)에서 첫 목표만 10 MPa 로 낮춘 것 — 같은 계의 50 MPa 가압은
+# 한 청크에 0.15 → 20 MPa 로 뛰었고(목표 아래라 드러나지 않음), 13만 입자 런 test_c2_5mg_30um_step10_py2GPa 의
+# load_010 은 목표 10 MPa 에 28.6 MPa 까지 갔다 (rules.md §5).
+# approach 가 입자·접촉·벽을 저장하므로, 충전을 다시 하지 않고 --restart approach 로 서보만 바꿔 비교할 수 있다:
+#   PYTHONPATH=src ~/deme-env/bin/python -m demekit.run tests/um_lib/run/um_servo_first_load.yaml --out <사본> --restart approach
+# 볼 것: timeseries.csv 의 load_010 구간 top_pressure 최댓값(목표 10 MPa), hold_010_plastic.csv 의 unloaded 비율.
+# 2026-12-11 결과 (~/deme-work/assb/um_servo_first_load_{A,old,new}; A = 충전+접근, old/new = 그 사본에서 재시작):
+#   서보 수정 전(SERVO_RISE = inf)  load_010 최대 11.87 MPa, 39청크, hold_010 unloaded 58.4 %
+#   서보 수정 후(SERVO_RISE = 1.0)  load_010 최대  9.99 MPa, 63청크, hold_010 unloaded 15.9 %
+#   load_020, load_050 은 둘 다 목표의 1.00배. 충전 2200 us(약 27분), 재시작 뒤 가압 전체 약 1시간(RTX 4080, 다른 런과 같이).
+meta:
+    name: um_servo_first_load
+    description: "서보 첫 가압 시험: 느슨한 층 → 10 → 20 → 50 MPa (Thornton py 1 GPa 시험값, 밀도 x1e4)"
+    seed: 12515
+
+libraries:
+    {mat: ../mat_plastic, powder: ../powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05
+    integrator: centered_difference
+    contact_model: thornton
+
+composition:
+    powders:
+        LPSCl_poly_test: {mass_fraction: 1.0}
+    amount: {n_particles: 1200}
+
+domain:
+    shape: box
+    size: ["10 um", "10 um", "40 um"]
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304, measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304, measure: true}
+    top:    {type: servo, at: top,    material: SUS304, measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}
+      until: {settled: {speed: "1 mm/s", window: "500 us"}}
+      max_time: "5 ms"
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}, save: [clumps, contacts, walls]}
+    - {name: load_010, wall: top, motion: {servo: "10 MPa", ramp: "0.1 ms"}, until: {all: [{pressure: ">= 9.9 MPa"}, {stable: true}]}, max_time: "5 ms"}
+    - {name: hold_010, wall: top, motion: {hold: "10 MPa"}, until: {time: "0.2 ms"}, save: [clumps, contacts, walls]}
+    - {name: load_020, wall: top, motion: {servo: "20 MPa", ramp: "0.1 ms"}, until: {pressure: ">= 19.8 MPa"}, max_time: "2 ms"}
+    - {name: hold_020, wall: top, motion: {hold: "20 MPa"}, until: {time: "0.2 ms"}, save: [clumps, contacts, walls]}
+    - {name: load_050, wall: top, motion: {servo: "50 MPa", ramp: "0.1 ms"}, until: {pressure: ">= 49.5 MPa"}, max_time: "2 ms"}
+    - {name: hold_050, wall: top, motion: {hold: "50 MPa"}, until: {time: "0.2 ms"}, save: [clumps, contacts, walls]}

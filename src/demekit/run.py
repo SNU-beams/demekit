@@ -41,11 +41,11 @@ from scipy.spatial import cKDTree
 
 from .config import ConfigError, load_run, save_resolved
 from .labels import label_file
-from .plastic import describe, material_key, material_numbers, read_contact_rows, stage_plastic
+from .plastic import describe, material_key, material_numbers, read_contact_rows, sphere_centres, stage_plastic
 from .psa import PSAError, allocate, report
 from .scaling import CSV_COLUMNS, DemeUnits
 from .shapes import UNIT_VOLUME, ShapeError
-from .stress import read_spheres_vtk, stage_stress
+from .stress import stage_stress
 from .templates import build_templates, load_into_solver, load_materials, material_names, save_templates
 from .units import compare
 from .walls import WALL_FAMILY_BASE, WallGroup, face_area
@@ -75,6 +75,8 @@ SERVO_REVERSAL = 0.05   # a servo stage loads or unloads when its target is furt
 DECEL_BAND = 0.1        # after the ramp the speed limit shrinks once the error is below this x the reference ...
 DECEL_MIN = 0.1         # ... down to this x the limit
 UNLOADED = 0.01         # below this x the reference pressure the bed counts as unloaded: max_speed, no inertial cap
+SERVO_RISE = 1.0        # loading: one chunk aims at most this x the current pressure higher (while unloaded: x the
+#                         unloaded level), because a bed pressed for the first time stiffens ahead of the wall
 GRAVITY = 9.81          # m/s^2, along -z
 # stable (see Run.vrms_limit and run_stage)
 SUPPORT_MIN = 0.95      # a fill stage counts as stable only once the walls carry this share of the bed's weight
@@ -789,6 +791,14 @@ class Run:
         loading and unloading). P_set is taken at the end of the chunk so the wall keeps up
         with a ramp. Like Aspherix's servo 'auto' mode, the wall may move at max_speed while the bed is unloaded and
         the speed limit shrinks near the target after the ramp.
+
+        While loading, a chunk aims no further than SERVO_RISE x the current pressure above it (x the unloaded level
+        while the bed is below that). A bed pressed for the first time stiffens by orders of magnitude within a
+        percent of strain, and the secant is the stiffness behind the wall, not ahead of it: aimed at the whole
+        error, the chunk after first contact moved the top wall 1.6 um into the 136e3-particle cond2 bed and took it
+        to 28.6 MPa for a 10 MPa target (test_c2_5mg_30um_step10_py2GPa, 2026-12-10; hertz run 15.8 MPa), which a
+        plastic contact law keeps as history. A step whose target is within (1 + SERVO_RISE) x the pressure is not
+        changed by this.
         ``prev`` is (travel, pressure) when the last command was given, or None."""
         h, p = self.axis_length(group, m), m[f"{group.name}_pressure"]   # h: the die length along this wall
         target, ramp = motion["pressure"], motion.get("ramp", 0.0)
@@ -812,7 +822,10 @@ class Run:
         if elapsed >= ramp and abs(error) <= tol:
             return 0.0, k  # dead band: errors this small cannot be measured, and chasing them kept a +-3 Pa cycle
         gain = SERVO_GAIN if motion["gain"] == "auto" else motion["gain"]
-        v = gain * error / k / step_time
+        aim = error
+        if error > 0:   # never below 2 tol / gain: a smaller move would not count as one that should have shown (above)
+            aim = min(error, max(SERVO_RISE * max(p, UNLOADED * p_ref), 2 * tol / gain))
+        v = gain * aim / k / step_time
         # quasi-static cap: inertial number at the current pressure, once the bed carries load (below that the cap
         # fell to ~2 mm/s and the wall lagged a 0.3 s ramp by 0.3 s, 2026-11-02)
         cap = max_speed
@@ -943,15 +956,16 @@ class Run:
 
     def save_plastic(self, stage, base):
         """<stage>_plastic.csv: the Thornton state of every sphere contact just saved (demekit.plastic): overlap,
-        delta_max, residual overlap delta_p, contact radius and area. Sphere centres from the sphere VTK when this
-        stage wrote one, else from the trackers (single spheres only)."""
+        delta_max, residual overlap delta_p, contact radius and area. Sphere centres from the files this stage wrote
+        with save: clumps (plastic.sphere_centres: the clump CSV, as the sphere VTK is too coarse for the overlap),
+        else from the trackers (single spheres only)."""
         clumps = any(t.shape.kind != "sphere" for t, _, _ in self.batches)
         if self.meshes or (clumps and not Path(base + "_spheres.vtk").exists()):
             self.log(f"stage {stage['name']}: plastic contact state skipped (no meshes; clumps need save: clumps)")
             return
         self.solver.WaitForPendingOutput()
         if Path(base + "_spheres.vtk").exists():
-            xyz, r = read_spheres_vtk(base + "_spheres.vtk")
+            xyz, r = sphere_centres(base)
         else:
             pos = [np.asarray(tr.Positions(), float) * self.u.units["length"] for _, tr, _ in self.batches]
             xyz = np.concatenate(pos)

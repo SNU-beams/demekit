@@ -1,0 +1,24 @@
+# p_y 스윕용 시험 사본 (2026-12-11, tests/py_sweep/run.sh): lib/mat_dscale/LPSCl_C8_rho1e4.yaml 과 같고
+# LPSCl_C8 의 plastic.py 만 0.5 GPa. 라이브러리 값(2 GPa, 경도에서 온 값)은 그대로 — 이 값은 압분 곡선에 맞춰 보는 시험값.
+version: 1
+materials:
+    LPSCl_C8:
+        density: "19000 g/cm^3"
+        E: "33.13 GPa"
+        nu: 0.37
+        CoR: 0.3
+        mu: 0.3
+        Crr: 0.0
+        plastic: {py: "0.5 GPa"}
+    SUS304:
+        density: "7.93 g/cm^3"
+        E: "200 GPa"
+        nu: 0.265
+        CoR: 0.3
+        mu: 0.3
+        Crr: 0.0
+pairs:
+    "LPSCl_C8-LPSCl_C8":
+        mu: 0.3
+    "LPSCl_C8-SUS304":
+        mu: 0.3

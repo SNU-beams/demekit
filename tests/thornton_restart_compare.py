@@ -7,17 +7,26 @@
   T2   T0, --restart unload         reload and hold2 again, contact history given back (compare with T0)
   T3   T0, --restart unload         the same without the contact file: every contact starts on its plastic envelope
 Prints the state at the end of each stage and right after each restart, and draws top-wall pressure against bed
-height for the unload - reload loop.
+height for the unload - reload loop. Then checks (exit 1 on a fail), for the runs that are there:
+  T0  the top-wall pressure right after the restart is the saved one (RESTART_TOL)
+  T2  the same after its restart, and its bed at the end of hold2 is as tall as T0's (BED_TOL)
+  T3  the control must differ: without the history its pressure right after the restart is far above the saved one
 """
 
 import argparse
 import csv
+import sys
 from pathlib import Path
 
 import yaml
 
 COLS = ("bed_height", "solid_fraction", "solid_fraction_net", "top_pressure", "bottom_pressure", "sides_pressure",
         "vrms")
+# limits of the checks; measured 2026-12-10 (TAG=_servo): restart pressure off by 0.2 % (T0) and 0.1 % (T2), bed
+# heights 6e-5 apart. Before the servo state was saved the beds were 2 % apart
+RESTART_TOL = 0.02      # |top pressure after the restart - saved| / saved
+BED_TOL = 5e-4          # |bed height T2 - T0| / T0 at the end of hold2
+CONTROL_RATIO = 2.0     # T3: top pressure after the restart / saved must be above this
 
 
 def read(folder):
@@ -57,9 +66,24 @@ def main():
                 "top_pressure": w["walls"]["top"]["pressure"], "bottom_pressure": w["walls"]["bottom"]["pressure"],
                 "sides_pressure": w["walls"]["sides"]["pressure"], "vrms": float("nan")}
 
+    ok, checks = True, []
+
+    def check(label, value, limit, above=False):
+        nonlocal ok
+        passed = value > limit if above else value < limit
+        ok &= passed
+        checks.append(f"  {label:<62s} {value:9.2e}  (limit {'>' if above else '<'} {limit:g})  "
+                      f"{'PASS' if passed else 'FAIL'}")
+
+    def after_restart(run, stage, since=0.0):
+        """Top-wall pressure of ``run`` right after its restart, over the one ``stage`` saved."""
+        r = last([row for row in data[run] if row["time"] > since], "restart_settle")
+        return r["top_pressure"] / saved("REF" if run == "T0" else "T0", stage)["top_pressure"] if r else float("nan")
+
     print("restart after hold (history given back): the first 50 us with the walls held, then unload")
     print(line("saved at the end of hold", saved("REF", "hold")))
     print(line("T0 after restart", last(data["T0"], "restart_settle")))
+    check("T0: |top pressure after the restart - saved| / saved", abs(after_restart("T0", "hold") - 1), RESTART_TOL)
     t_hold = saved("REF", "hold")["time"]
     print(line("REF end of unload", last(data["REF"], "unload"), t_hold))
     print(line("T0  end of unload", last(data["T0"], "unload"), t_hold))
@@ -74,6 +98,17 @@ def main():
         for k, label in (("T0", "T0 not interrupted"), ("T2", "T2 history given back"), ("T3", "T3 no history")):
             if k in data:
                 print(line(f"{label}: {stage}", last(data[k], stage), t_unload))
+    if "T2" in data:
+        check("T2: |top pressure after the restart - saved| / saved",
+              abs(after_restart("T2", "unload", t_unload) - 1), RESTART_TOL)
+        ends = [last(data[k], "hold2") for k in ("T0", "T2")]
+        check("T2 against T0: |bed height difference| / bed height, end of hold2",
+              abs(ends[1]["bed_height"] / ends[0]["bed_height"] - 1) if all(ends) else float("nan"), BED_TOL)
+    if "T3" in data:
+        check("T3 (no history): top pressure after the restart / saved", after_restart("T3", "unload", t_unload),
+              CONTROL_RATIO, above=True)
+    print("checks")
+    print("\n".join(checks))
 
     if args.out:
         import matplotlib
@@ -101,7 +136,9 @@ def main():
         fig.tight_layout()
         fig.savefig(args.out, dpi=140)
         print(f"figure: {args.out}")
+    print("PASS" if ok else "FAIL")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
