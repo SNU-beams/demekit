@@ -336,7 +336,9 @@ class Run:
         self.log(u.describe())
 
         s = r["solver"]
-        solver = deme.DEMSolver([s["device"]])
+        solver = deme.DEMSolver(s["device"] if isinstance(s["device"], list) else [s["device"]])
+        dyn, kin = solver.GetGPUDeviceIDs()
+        self.log(f"GPU device {dyn}" + (f" for the dynamics (dT), {kin} for the contact detection (kT)" if kin != dyn else ""))
         solver.SetVerbosity("ERROR")
         solver.SetOutputFormat("CSV")
         if "mesh" in kinds:

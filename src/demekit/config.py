@@ -136,6 +136,15 @@ def _either(word, dim):
     return convert
 
 
+def _devices(check, where, value):
+    """solver.device: one CUDA device number, or two [dynamics, contact detection]. Kept as written."""
+    ids = value if isinstance(value, list) else [value]
+    if len(ids) in (1, 2) and all(isinstance(i, int) and not isinstance(i, bool) and i >= 0 for i in ids):
+        return value
+    check.error(where, f"expected a device number or two of them [dynamics, contact detection], got {value!r}")
+    return _MISSING
+
+
 def _version(check, where, value):
     """Run file format version: only 1 exists, so a file written for a later format is not read by old rules."""
     if value == 1 and not isinstance(value, bool):
@@ -567,7 +576,10 @@ RUN = {
         "overwrite": F("bool", default=False),
     }), True),
     "solver": F(_sub({
-        "device": F("int", default=0),
+        # CUDA device number as this process sees it: DEME's two threads (dT: forces and integration, kT: contact
+        # detection) share it. Two numbers [a, b]: dT on a, kT on b - two GPUs, or two MIG slices of one (a process
+        # sees several MIG slices from driver R570 on). Added 2026-12-12 for a test; not yet run on two devices
+        "device": F(_devices, default=0),
         "step_size": F(_either("auto", "time"), default="auto"),
         # auto step = this x Rayleigh time; 0.05 is the validated value (0.1 jitters above 150 MPa with Crr 0)
         "step_fraction": F("dimensionless", default=0.05),

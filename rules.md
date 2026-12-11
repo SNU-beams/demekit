@@ -182,6 +182,7 @@ DEME는 두 스레드가 비동기로 돎.
 | `gpu_timers` | false | DEME 구간별 GPU 타이머. demekit 은 읽지 않음 |
 | `margin_velocity` | auto | 후보 찾기 여유 β 에 더하는 기준 속도. auto = 0.04 × 최소 반지름 / Rayleigh 시간 (DEME 기본 3 속도 단위를 넘지 않음). 밀도 ×1e4 런에서는 DEME 기본값이 후보 쌍을 3배로 늘림 |
 | `bin_size` | 없음 = DEME 가 조정 | bin 한 변 = 이 값 × 최소 구 반지름으로 고정. cond2 LPSCl 분말에서 7 이 7 % 빠름 (그 분말만 확인) |
+| `device` | 0 | CUDA 장치 번호 (이 프로세스에 보이는 번호). 하나면 dT·kT 두 스레드가 그 장치를 같이 씀. `[a, b]` 면 dT 는 a, kT 는 b (DEME `DEMSolver(device_ids)`). 2026-12-12 사용자 "mig 테스트해보고싶네" 로 추가 — GPU 2장이나 MIG 2조각용. **두 장치로는 아직 돌려 보지 않음** (RTX 4080 한 장: `[0, 0]` 은 `0` 과 같은 결과, `[0, 1]` 은 DEME 가 "CUDA device ID 1 is out of range" 로 바로 멈춤); 런 로그의 `GPU device …` 줄로 배치 확인. 속도 비교는 `tests/py_sweep/device_bench.sh "0" "[0, 1]"` (저장된 15 MPa 상태에서 10 청크, 청크당 초 출력; 4080 에서 45 초) |
 
 thornton 에서 확인 (2026-12-11 사용자 "합치기", RTX 4080; 런 폴더 `~/deme-work/assb/um_py_sweep_py0p2GPa{,_m,_m2,_mr,_old,_nocollect}`,
 `test_c2_5mg_30um_step10_py2GPa_rise{,_m}`):
