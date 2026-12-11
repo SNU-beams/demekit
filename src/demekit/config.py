@@ -577,8 +577,8 @@ RUN = {
     }), True),
     "solver": F(_sub({
         # CUDA device number as this process sees it: DEME's two threads (dT: forces and integration, kT: contact
-        # detection) share it. Two numbers [a, b]: dT on a, kT on b - two GPUs, or two MIG slices of one (a process
-        # sees several MIG slices from driver R570 on). Added 2026-12-12 for a test; not yet run on two devices
+        # detection) share it. Two numbers [a, b]: dT on a, kT on b. Added 2026-12-12 to try two MIG slices of one
+        # H100: the user found that slow and dropped it (rules.md section 9). Never run on two whole GPUs
         "device": F(_devices, default=0),
         "step_size": F(_either("auto", "time"), default="auto"),
         # auto step = this x Rayleigh time; 0.05 is the validated value (0.1 jitters above 150 MPa with Crr 0)
