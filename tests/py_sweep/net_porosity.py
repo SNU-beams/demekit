@@ -152,6 +152,29 @@ def group_pairs(group):
     return p, q
 
 
+def overlapping_pairs(xyz, r, ratio=2.0):
+    """Every pair (i < j) of spheres that overlap, (n, 2).
+
+    Searched by size class (radii within a factor ``ratio``), class against class, with the sum of the two largest
+    radii. One search of the whole bed with twice its largest radius (until 2026-12-16) finds the same pairs, but
+    with 12 um NCM among 0.4 um SE it first lists billions that do not touch (gsd_press mix73: the worker was
+    killed at 12 GB)."""
+    cls = np.floor(np.log(r / r.min()) / np.log(ratio) + 1e-9).astype(int)
+    ids = [np.flatnonzero(cls == c) for c in np.unique(cls)]
+    trees = [cKDTree(xyz[i]) for i in ids]
+    found = []
+    for a, (ia, ta) in enumerate(zip(ids, trees)):
+        ra = r[ia].max()
+        found.append(ia[ta.query_pairs(2 * ra, output_type="ndarray")])
+        for ib, tb in zip(ids[a + 1:], trees[a + 1:]):
+            near = ta.sparse_distance_matrix(tb, ra + r[ib].max(), output_type="ndarray")
+            found.append(np.column_stack((ia[near["i"]], ib[near["j"]])))
+    pairs = np.concatenate(found).astype(np.int64)
+    pairs.sort(axis=1)
+    apart = np.linalg.norm(xyz[pairs[:, 1]] - xyz[pairs[:, 0]], axis=1)
+    return pairs[apart < r[pairs[:, 0]] + r[pairs[:, 1]]]
+
+
 def inclusion_exclusion(xyz, r, lo, hi, nq=24, seed=0, max_order=24):
     """S_k in m^3 (k = 1, 2, ...) of the spheres inside the box [lo, hi], and the number of cliques of every order."""
     rng = np.random.default_rng(seed)
@@ -162,10 +185,7 @@ def inclusion_exclusion(xyz, r, lo, hi, nq=24, seed=0, max_order=24):
     if n < 2:
         return terms, counts
 
-    pairs = cKDTree(xyz).query_pairs(2 * r.max(), output_type="ndarray").astype(np.int64)
-    pairs.sort(axis=1)
-    apart = np.linalg.norm(xyz[pairs[:, 1]] - xyz[pairs[:, 0]], axis=1)
-    pairs = pairs[apart < r[pairs[:, 0]] + r[pairs[:, 1]]]
+    pairs = overlapping_pairs(xyz, r)
     pairs = pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))]
     blo, bhi, d = pair_boxes(xyz, r, pairs, lo, hi)
     ok = np.all(bhi > blo, axis=1)
@@ -313,10 +333,13 @@ def selftest():
         print(f"pairs, nq {nq}: sum quadrature / formula {num.sum() / exact.sum():.6f}, one pair rms {np.sqrt((rel ** 2).mean()):.5f}")
         ok &= abs(num.sum() / exact.sum() - 1) < 2e-3
 
-    # 2. a cloud of spheres overlapping at random, cut by the box: the two ways, term by term
-    for name, count, rlo, rhi in (("loose cloud", 150, 0.3, 0.6), ("dense cloud", 320, 0.3, 0.7)):
+    # 2. a cloud of spheres overlapping at random, cut by the box: the two ways, term by term. The last cloud has
+    #    a few large spheres among many small ones (the size classes of overlapping_pairs)
+    for name, groups in (("loose cloud", [(150, 0.3, 0.6)]), ("dense cloud", [(320, 0.3, 0.7)]),
+                         ("large among small", [(3000, 0.08, 0.16), (5, 1.0, 1.5)])):
+        count = sum(g[0] for g in groups)
         xyz = rng.uniform(-0.6, 4.6, (count, 3))
-        r = rng.uniform(rlo, rhi, count)
+        r = np.concatenate([rng.uniform(rlo, rhi, c) for c, rlo, rhi in groups])
         terms, counts = inclusion_exclusion(xyz, r, lo, hi)
         terms = [t / 64 for t in terms]
         s, union = grid_terms(grid_count(xyz, r, lo, hi, 0.01))
