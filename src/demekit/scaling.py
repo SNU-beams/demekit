@@ -68,21 +68,26 @@ class DemeUnits:
                 f"(velocity {self.units['velocity']:g} m/s, pressure {self.units['pressure']:g} Pa)")
 
     def csv_to_si(self, path):
-        """Rewrite a DEME CSV file in SI, in place."""
+        """Rewrite a DEME CSV file in SI, in place. Row by row: the contact file of a 1e6-particle bed has millions
+        of rows."""
         path = Path(path)
-        with open(path, newline="", encoding="utf-8") as f:
-            rows = list(csv.reader(f))
-        if not rows:
-            return
-        factors = [self.units[CSV_COLUMNS[c]] if c in CSV_COLUMNS else None for c in rows[0]]
-        if all(k is None or k == 1.0 for k in factors):
-            return
-        for row in rows[1:]:
-            for i, k in enumerate(factors):
-                if k is not None and k != 1.0 and i < len(row) and row[i]:
-                    row[i] = f"{float(row[i]) * k:.10g}"
-        with open(path, "w", newline="", encoding="utf-8") as f:
-            csv.writer(f).writerows(rows)
+        part = path.with_name(path.name + ".part")
+        with open(path, newline="", encoding="utf-8") as f, open(part, "w", newline="", encoding="utf-8") as g:
+            reader, writer = csv.reader(f), csv.writer(g)
+            header = next(reader, None) or []
+            scale = [(i, self.units[CSV_COLUMNS[c]]) for i, c in enumerate(header)
+                     if c in CSV_COLUMNS and self.units[CSV_COLUMNS[c]] != 1.0]
+            if scale:
+                writer.writerow(header)
+                for row in reader:
+                    for i, k in scale:
+                        if i < len(row) and row[i]:
+                            row[i] = f"{float(row[i]) * k:.10g}"
+                    writer.writerow(row)
+        if scale:
+            part.replace(path)
+        else:
+            part.unlink()
 
     def vtk_to_si(self, path):
         """Scale the POINTS block and the known point arrays (VTK_ARRAYS) of a legacy ASCII VTK file (DEME mesh and

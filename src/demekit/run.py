@@ -13,7 +13,9 @@ Output folder:
   frames/             sphere CSV (and mesh VTK) every frames.every
   stages/             snapshots requested by a stage's save: clumps, contacts, walls; with contacts also
                       <stage>_stress.csv (per-particle pressure and von Mises, demekit.stress), also in the VTK, and
-                      with contact_model thornton <stage>_plastic.csv (per-contact plastic state, demekit.plastic)
+                      with contact_model thornton <stage>_plastic.csv (per-contact plastic state, demekit.plastic).
+                      checkpoint_0_*, checkpoint_1_*: the state inside a wall stage every checkpoint.every, to go on
+                      from with --restart checkpoint; gone once a later stage has saved clumps and walls
   run_log.txt         stage summaries and warnings
 The sphere, clump and stress files carry a ``material`` number per particle: the index into ``materials:`` of
 templates.yaml (demekit.labels).
@@ -30,6 +32,7 @@ Units: everything here and in the output is SI; DEME itself runs in units sized 
 import argparse
 import csv
 import math
+import os
 import shutil
 import sys
 import time
@@ -61,6 +64,7 @@ HISTORY = ("delta_time", "delta_tan_x", "delta_tan_y", "delta_tan_z")   # contac
 RESTART_KEYS = ("restart_partner", "restart_dmax", "restart_time", "restart_tan_x", "restart_tan_y", "restart_tan_z")
 RESTART_COLUMNS = ("delta_max", "delta_time", "delta_tan_x", "delta_tan_y", "delta_tan_z")   # for RESTART_KEYS[1:]
 RESTART_STEP = 1e-6     # give_back_history steps at this x the time step: nothing moves while forces are still wrong
+CHECKPOINT = "checkpoint"   # stages/checkpoint_<0|1>_*: written by Run.checkpoint, read by --restart checkpoint
 SMOOTHING = 5           # chunks in the moving average used by pressure conditions
 WALL_CLEARANCE = 0.05   # top wall starts this fraction of the largest particle diameter above the bed
 MAX_TRIES = 200         # random placement attempts per particle
@@ -208,22 +212,24 @@ def drop_idle_pairs(path, names):
     """Rewrite a contact file that lists every pair DEME tracks (WriteContactFile with threshold -1), keeping the
     rows with a force or a contact history (wildcards ``names``). Pairs that are only close have neither and go; a
     contact resting in the dent its plastic flow left (thornton: no force, delta_max kept) stays, so that
-    --restart can give it back its history. Returns (rows kept, rows without force among them)."""
-    with open(path, newline="", encoding="utf-8") as f:
-        rows = list(csv.reader(f))
-    if not rows:
-        return 0, 0
-    force = [rows[0].index(c) for c in ("f_x", "f_y", "f_z")]
-    history = [rows[0].index(c) for c in names if c in rows[0]]
-    kept, idle = [rows[0]], 0
-    for row in rows[1:]:
-        loaded = any(float(row[i]) != 0.0 for i in force)
-        if loaded or any(float(row[i]) != 0.0 for i in history):
-            kept.append(row)
-            idle += not loaded
-    with open(path, "w", newline="", encoding="utf-8") as f:
-        csv.writer(f).writerows(kept)
-    return len(kept) - 1, idle
+    --restart can give it back its history. Returns (rows kept, rows without force among them).
+    Row by row: the file of a 1e6-particle bed has millions of rows (a list of them all took ~1 kB of memory each)."""
+    part, kept, idle = f"{path}.part", 0, 0
+    with open(path, newline="", encoding="utf-8") as f, open(part, "w", newline="", encoding="utf-8") as g:
+        reader, writer = csv.reader(f), csv.writer(g)
+        header = next(reader, None)
+        if header:
+            force = [header.index(c) for c in ("f_x", "f_y", "f_z")]
+            history = [header.index(c) for c in names if c in header]
+            writer.writerow(header)
+            for row in reader:
+                loaded = any(float(row[i]) != 0.0 for i in force)
+                if loaded or any(float(row[i]) != 0.0 for i in history):
+                    writer.writerow(row)
+                    kept += 1
+                    idle += not loaded
+    os.replace(part, path)
+    return kept, idle
 
 
 def read_contact_history(path, names, units):
@@ -296,6 +302,8 @@ class Run:
         self.resume = None  # frame number to continue from (main --resume)
         self.restart = None  # saved stage to continue after (main --restart)
         self.restart_history = None  # its contact history (read_contact_history), when the stage saved contacts
+        self.restart_start = None  # --restart checkpoint: the start of the stage it was written in (Run.checkpoint)
+        self.checkpoints = 0  # written so far; the next one goes to set checkpoints % 2
         self.chunks = 0
         self.history = {}
         self.k_hat = {}  # servo stiffness estimate per wall, kept across stages (and --restart: <stage>_walls.yaml)
@@ -525,20 +533,33 @@ class Run:
         restored when the stage saved contacts as well: read here, given back in restart_settle (restore_history).
         Without that file, and with the other contact models, it starts from zero, as with --resume.
         execute() holds the walls still for one chunk first so the contact forces build up again before a servo
-        reads its starting pressure."""
+        reads its starting pressure.
+        --restart checkpoint: the same from the newer set of checkpoint files (Run.checkpoint), and the run goes on
+        inside the stage that wrote it, with the start that stage had (its ramp and time conditions carry on)."""
         if any(t.shape.kind != "sphere" for t in self.templates):
             raise RunStopped("--restart needs sphere-only powders (orientations are not restored)")
         names = [st["name"] for st in self.r["stages"]]
-        if self.restart not in names:
-            raise RunStopped(f"--restart: no stage {self.restart} in the run file")
-        idx = names.index(self.restart)
-        if idx == len(names) - 1:
-            raise RunStopped(f"--restart: {self.restart} is the last stage; nothing to continue")
         base = self.out / "stages" / self.restart
+        inside = self.restart == CHECKPOINT
+        if inside:   # a set without its walls file was cut off while it was written
+            sets = {yaml.safe_load(p.read_text(encoding="utf-8"))["time"]: p
+                    for p in base.parent.glob(CHECKPOINT + "_?_walls.yaml")}
+            if not sets:
+                raise RunStopped("--restart checkpoint: no stages/checkpoint_?_walls.yaml (none written since the "
+                                 "last stage that saved clumps and walls; restart after that stage)")
+            base = Path(str(sets[max(sets)])[:-len("_walls.yaml")])
+            self.checkpoints = int(base.name[-1]) + 1   # the next one overwrites the older set
         csv, walls = Path(f"{base}_clumps.csv"), Path(f"{base}_walls.yaml")
         for p in (csv, walls):
             if not p.exists():
                 raise RunStopped(f"--restart: {p} not found (the stage must save clumps and walls)")
+        self.restart_walls = yaml.safe_load(walls.read_text(encoding="utf-8"))
+        stage = self.restart_walls["stage"] if inside else self.restart
+        if stage not in names:
+            raise RunStopped(f"--restart: no stage {stage} in the run file")
+        idx = names.index(stage) - inside   # the last stage that is over
+        if idx == len(names) - 1:
+            raise RunStopped(f"--restart: {self.restart} is the last stage; nothing to continue")
         header = csv.read_text(encoding="utf-8").split("\n", 1)[0].split(",")
         rows = np.loadtxt(csv, delimiter=",", skiprows=1, ndmin=2,
                           usecols=[header.index(c) for c in ("X", "Y", "Z", "clump_type")])
@@ -550,12 +571,14 @@ class Run:
                 raise RunStopped(f"--restart: {csv.name} has {pick.sum()} of clump_type {i}, template {t.name} "
                                  f"needs {t.count}")
             positions[t.name] = rows[pick, :3].tolist()
-        self.restart_walls = yaml.safe_load(walls.read_text(encoding="utf-8"))
         self.time = float(self.restart_walls["time"])
         self.restart_stage = idx
+        self.restart_start = self.restart_walls["stage_start"] if inside else None
 
         lines = (self.out / "timeseries.csv").read_text(encoding="utf-8").splitlines()
-        last = max((k for k, line in enumerate(lines[1:], 1) if line.split(",", 2)[1] == self.restart), default=None)
+        last = max((k for k, line in enumerate(lines[1:], 1)
+                    if (float(line.split(",", 1)[0]) <= self.time + 0.5 * self.dt if inside
+                        else line.split(",", 2)[1] == self.restart)), default=None)
         if last is None:
             raise RunStopped(f"--restart: stage {self.restart} has no rows in timeseries.csv")
         self.restart_rows = lines[:last + 1]   # rows after the saved stage are dropped; the run writes them again
@@ -564,6 +587,7 @@ class Run:
         # contact history, when the stage saved contacts too (2026-12-10, stage 3 of the Thornton work); it goes
         # back in restart_settle. thornton only: the hand-over is part of thornton.cu
         self.restart_history, contacts = None, Path(f"{base}_contacts.csv")
+        self.restart_contacts = contacts.name
         if self.thornton and contacts.exists():
             try:
                 self.restart_history = read_contact_history(contacts, self.history_names, self.u)
@@ -578,8 +602,8 @@ class Run:
         else:
             note = ("velocities, spins and contact history start from zero (contact_model thornton restores the "
                     "history of a stage that saved contacts)")
-        self.log(f"restarting after stage {self.restart} at {self.time * 1e6:.2f} us from {csv.name} and {walls.name}; "
-                 + note)
+        self.log(f"restarting {'inside' if inside else 'after'} stage {stage} at {self.time * 1e6:.2f} us from "
+                 f"{csv.name} and {walls.name}; " + note)
         return positions
 
     def restore_walls(self):
@@ -843,20 +867,26 @@ class Run:
             shutil.copyfile(self.out / "timeseries.csv", self.out / f"timeseries_before_resume_{self.resume:04d}.csv")
         if self.restart is not None:
             shutil.copyfile(self.out / "timeseries.csv", self.out / f"timeseries_before_restart_{self.restart}.csv")
-        self.ts = open(self.out / "timeseries.csv", "w", encoding="utf-8")
         self.ts_cols = None
-        if self.restart is not None:   # frame, next_frame and time set by restart_state
-            self.ts.write("\n".join(self.restart_rows) + "\n")
-            self.ts_cols = self.restart_rows[0].split(",")
+        if self.restart is not None or self.resume is not None:   # frame, next_frame and time set by restart_state
+            # or resume_state. The kept rows go in by renaming a finished file: the first new row comes a chunk later
+            # (minutes with 1e6 particles), and a run cut off before it must leave a file the next start can read
+            rows = self.restart_rows if self.restart is not None else self.resume_rows
+            part = self.out / "timeseries.csv.part"
+            part.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            part.replace(self.out / "timeseries.csv")
+            self.ts = open(self.out / "timeseries.csv", "a", encoding="utf-8")
+            self.ts_cols = rows[0].split(",")
             self.last_frame_time = self.time
-        elif self.resume is not None:   # frame, next_frame and time set by resume_state
-            self.ts.write("\n".join(self.resume_rows) + "\n")
-            self.ts_cols = self.resume_rows[0].split(",")
-            self.last_frame_time = self.time
+            if self.restart not in (None, CHECKPOINT):   # checkpoints of the part that is run again
+                for p in (self.out / "stages").glob(CHECKPOINT + "_?_*"):
+                    p.unlink()
         else:
+            self.ts = open(self.out / "timeseries.csv", "w", encoding="utf-8")
             self.frame = 0
             self.next_frame = 0.0
             self.last_frame_time = None
+        self.last_saved = self.time   # time of the last state a restart can use: a stage save or a checkpoint
         (self.out / "frames").mkdir(exist_ok=True)
         (self.out / "stages").mkdir(exist_ok=True)
 
@@ -867,6 +897,9 @@ class Run:
             self.ts.write(",".join(self.ts_cols) + "\n")
         self.ts.write(",".join(f"{row.get(c, ''):.9g}" if isinstance(row.get(c), float) else str(row.get(c, ''))
                                for c in self.ts_cols) + "\n")
+        # every row at once: a run that was killed lost the rows still in the buffer (9 rows of hold_220,
+        # gsd_press_mid, 2026-12-14), and --restart and --resume read this file
+        self.ts.flush()
 
     def write_files(self, files):
         """Write DEME output files ({path: DEME writer}), convert them to SI and add the material number of every
@@ -919,18 +952,52 @@ class Run:
             if self.thornton:
                 self.save_plastic(stage, base)
         if "walls" in what:
-            walls = {n: {"z": m[f"{n}_z"], "force": m[f"{n}_force"], "pressure": m[f"{n}_pressure"]}
-                     for n in self.walls}
-            for n in self.walls:   # the servo's state, so that --restart continues as the run would have
-                if n in self.k_hat:
-                    walls[n]["servo_stiffness"] = float(self.k_hat[n])
-                if n in self.servo_dir:
-                    walls[n]["servo_direction"] = int(self.servo_dir[n])
-            Path(str(base) + "_walls.yaml").write_text(
-                yaml.safe_dump({"time": self.time, "bed_height": m["bed_height"], "length_x": m["length_x"],
-                                "length_y": m["length_y"], "pressure_mean": m["pressure_mean"],
-                                "solid_fraction": m["solid_fraction"],
-                                "solid_fraction_net": m["solid_fraction_net"], "walls": walls}, sort_keys=False))
+            os.fsync(self.ts.fileno())   # --restart needs this stage's rows of timeseries.csv as well
+            Path(str(base) + "_walls.yaml").write_text(yaml.safe_dump(self.wall_state(m), sort_keys=False))
+
+    def wall_state(self, m):
+        """What a walls file holds: the time, the die and every wall."""
+        walls = {n: {"z": m[f"{n}_z"], "force": m[f"{n}_force"], "pressure": m[f"{n}_pressure"]} for n in self.walls}
+        for n in self.walls:   # the servo's state, so that --restart continues as the run would have
+            if n in self.k_hat:
+                walls[n]["servo_stiffness"] = float(self.k_hat[n])
+            if n in self.servo_dir:
+                walls[n]["servo_direction"] = int(self.servo_dir[n])
+        return {"time": self.time, "bed_height": m["bed_height"], "length_x": m["length_x"],
+                "length_y": m["length_y"], "pressure_mean": m["pressure_mean"], "solid_fraction": m["solid_fraction"],
+                "solid_fraction_net": m["solid_fraction_net"], "walls": walls}
+
+    def checkpoint(self, stage, m, start):
+        """stages/checkpoint_<0|1>_{clumps,contacts}.csv and _walls.yaml: the state inside a wall stage, written
+        every checkpoint.every, for --restart checkpoint (user request 2026-12-18: "1ms마다 저장하게 해줘 서버가
+        꺼질 수 있어서"; a stage of a 1e6-particle bed takes hours, and only the holds saved, at their end).
+        Two sets, written in turn, so that one is whole while the other is written. The walls file is removed first
+        and written last: a set without it does not count. Both go once a stage saves clumps and walls (run_stage).
+        ``start``: what run_stage noted when the stage began (its time, and the pressures, wall positions and die its
+        ramp and strains are measured from); it goes into the walls file with the stage name."""
+        began = time.time()
+        base = str(self.out / "stages" / f"{CHECKPOINT}_{self.checkpoints % 2}")
+        self.checkpoints += 1
+        walls = Path(base + "_walls.yaml")
+        walls.unlink(missing_ok=True)
+        files = {Path(base + "_clumps.csv"): self.solver.WriteClumpFile}
+        if self.thornton:   # the other contact models restart without history anyway
+            files[Path(base + "_contacts.csv")] = lambda path: self.solver.WriteContactFile(path, -1.0)
+        self.write_files(files)
+        if self.thornton:
+            drop_idle_pairs(base + "_contacts.csv", self.history_names)
+        os.fsync(self.ts.fileno())   # the rows up to here, and the files, on the disk before the walls file says so
+        for path in files:
+            with open(path, "rb") as f:
+                os.fsync(f.fileno())
+        part = Path(base + "_walls.yaml.part")
+        with open(part, "w", encoding="utf-8") as f:
+            yaml.safe_dump({**self.wall_state(m), "stage": stage["name"], "stage_start": start}, f, sort_keys=False)
+            f.flush()
+            os.fsync(f.fileno())
+        part.replace(walls)
+        self.last_saved = self.time
+        self.log(f"checkpoint at {self.time * 1e6:.2f} us in stage {stage['name']} ({time.time() - began:.0f} s)")
 
     def save_stress(self, stage, base):
         """Per-particle pressure and von Mises from the contacts just saved (demekit.stress; spheres only). Centres
@@ -1033,8 +1100,9 @@ class Run:
         return keys
 
     # ---- one stage
-    def run_stage(self, stage, t0=None):
-        """``t0``: the stage start time when it continues from a resumed frame."""
+    def run_stage(self, stage, t0=None, start=None):
+        """``t0``: the stage start time when it continues from a resumed frame. ``start``: the stage's start as its
+        checkpoint noted it, when it continues from one (Run.checkpoint)."""
         from tqdm import tqdm
 
         solver, dt = self.solver, self.dt
@@ -1050,17 +1118,18 @@ class Run:
                 self.top_wall.plane.teleport(self.top_wall.cfg["start"])
             self.top_placed = True
         m = self.measure()
-        p0 = {n: m[f"{n}_pressure"] for n in groups}
+        if start is None:
+            start = {"t0": float(self.time if t0 is None else t0), "vol0": float(m["volume"]),
+                     "p0": {n: float(m[f"{n}_pressure"]) for n in groups},
+                     "x0": {n: float(self.travel(g)) for n, g in groups.items()},
+                     "l0": {n: float(self.axis_length(g, m)) for n, g in groups.items()}}
+        t0, vol0, p0, x0, l0 = (start[k] for k in ("t0", "vol0", "p0", "x0", "l0"))
         for name, motion in motions.items():
             if motion["kind"] in ("servo", "hold"):
                 self.servo_direction(stage, name, motion["pressure"], p0[name])
-        x0 = {n: self.travel(g) for n, g in groups.items()}
-        l0 = {n: self.axis_length(g, m) for n, g in groups.items()}
-        vol0 = m["volume"]
         gap_min = 2 * max(t.bounding_radius for t in self.templates)
         keys = self.stable_keys(stage["until"], set())
         streaks = dict.fromkeys(keys, 0)
-        t0 = self.time if t0 is None else t0
         i_max = self.r["defaults"].get("inertial_number_max", 1e-3)
         n_steps = round(stage["max_time"] / dt)
         reason = "max_time"
@@ -1142,6 +1211,9 @@ class Run:
             if stage["until"] and self.check(stage["until"], ctx):
                 reason = "until"
                 break
+            every = stage["checkpoint"]["every"]
+            if every > 0 and self.time >= self.last_saved + every - 0.5 * dt:
+                self.checkpoint(stage, m, start)
         bar.close()
         for group in groups.values():
             for plane in group.planes:
@@ -1165,6 +1237,10 @@ class Run:
             self.write_frame()
         if stage["save"]:
             self.save(stage, stage["save"], m)
+            if {"clumps", "walls"} <= set(stage["save"]):   # a newer state to restart from than any checkpoint
+                for p in (self.out / "stages").glob(CHECKPOINT + "_?_*"):
+                    p.unlink()
+                self.last_saved = self.time
         if reason == "max_time" and stage["until"]:
             if stage["on_timeout"] == "stop":
                 raise RunStopped(f"stage {stage['name']} hit max_time without meeting its conditions")
@@ -1192,7 +1268,7 @@ class Run:
                  f"steps of {RESTART_STEP:g} x the time step ({int((~found).sum())} of them are no longer in contact)")
         if back.sum() < 0.99 * len(back):
             self.log(f"warning: --restart: {len(back) - int(back.sum())} saved contacts did not get their history "
-                     f"back; {self.restart}_contacts.csv may not belong to the saved clumps")
+                     f"back; {self.restart_contacts} may not belong to the saved clumps")
 
     def restart_settle(self):
         """One chunk with every wall held still, so the contact forces of the restored bed build up again (the
@@ -1223,8 +1299,8 @@ class Run:
                 self.restart_settle()
             for i, stage in enumerate(self.r["stages"]):
                 if self.restart is not None:
-                    if i > self.restart_stage:
-                        self.run_stage(stage)
+                    if i > self.restart_stage:   # the first of them from its checkpoint, with --restart checkpoint
+                        self.run_stage(stage, start=self.restart_start if i == self.restart_stage + 1 else None)
                 elif self.resume is None or i > self.resume_stage:
                     self.run_stage(stage)
                 elif i == self.resume_stage:
@@ -1247,7 +1323,8 @@ def main(argv=None):
                         help="Continue a run in its own folder with the stages after STAGE, from the clumps and walls "
                              "that STAGE saved (sphere powders; velocities restart at zero; with contact_model "
                              "thornton the contact history is restored if STAGE saved contacts too, else it "
-                             "restarts at zero)")
+                             "restarts at zero). STAGE 'checkpoint': go on inside the stage that wrote the last "
+                             "checkpoint (checkpoint.every)")
     args = parser.parse_args(argv)
     if args.resume is not None and args.restart is not None:
         print("use --resume or --restart, not both")

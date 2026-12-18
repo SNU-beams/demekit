@@ -632,13 +632,16 @@ RUN = {
         "max_time": F("time"),
         "on_timeout": _choice("warn", "stop"),
         "frames": F(_sub({"every": F("time")})),
+        # wall stages: the state to go on from (clumps, contacts, walls) every so much simulated time, for a run that
+        # may be cut off: stages/checkpoint_*, python -m demekit.run ... --restart checkpoint (run.Run.checkpoint)
+        "checkpoint": F(_sub({"every": F("time")})),
     }), default={}),
     "stages": F("any", True),
     "macros": F(lambda c, w, v: c.error(w, "not supported yet") or _MISSING),
     "sweep": F(lambda c, w, v: c.error(w, "not supported yet") or _MISSING),
 }
 BUILTIN_DEFAULTS = {"inertial_number_max": 1e-3, "on_timeout": "warn", "stable": {"vrms": "auto", "checks": 10},
-                    "frames": {"every": 0.0}}
+                    "frames": {"every": 0.0}, "checkpoint": {"every": 0.0}}
 
 WALL = {
     "type": _choice("fixed", "servo", required=True),
@@ -660,6 +663,7 @@ STAGE_COMMON = {
     "max_time": F("time"),
     "on_timeout": _choice("warn", "stop"),
     "frames": F(_sub({"every": F("time")})),
+    "checkpoint": F(_sub({"every": F("time")})),
     "chunk_time": F("time"),
     "max_speed": F("velocity"),
     "stable": F(_sub(STABLE)),
@@ -892,11 +896,17 @@ def _stages(check, raw, walls, defaults, powders):
         if name is not None and _name_ok(check, f"{where}.name", name):
             if name in names:
                 check.error(f"{where}.name", "duplicate stage name")
+            if name == "checkpoint":
+                check.error(f"{where}.name", "'checkpoint' names the files of checkpoint.every; use another name")
             names.add(name)
 
         eff = {k: base.get(k) for k in ("chunk_time", "max_speed", "max_time", "on_timeout")}
         eff["stable"] = {**base["stable"], **out.get("stable", {})}
         eff["frames"] = {**base["frames"], **out.get("frames", {})}
+        # a fill goes on from its frames (--resume): the top wall is not placed yet, which a checkpoint does not record
+        eff["checkpoint"] = {"every": 0.0} if "fill" in s else {**base["checkpoint"], **out.get("checkpoint", {})}
+        if "fill" in s and "checkpoint" in out:
+            check.error(f"{where}.checkpoint", "a fill stage has no checkpoints; it goes on from its frames (--resume)")
         for k in ("chunk_time", "max_speed", "max_time", "on_timeout"):
             if k in out:
                 eff[k] = out[k]

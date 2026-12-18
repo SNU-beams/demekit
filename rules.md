@@ -524,6 +524,8 @@ um_thornton_thick_py1GPa 결과(1200 입자, p_y 1 GPa 시험값) 사본에서 �
 | 항목 | 규칙 |
 |---|---|
 | frames | `frames.every`마다 구 CSV. 충전 끝은 간격과 상관없이 항상 저장 |
+| timeseries | 청크마다 한 줄, 쓰는 즉시 파일로 내보냄 (2026-12-18; 그전에는 강제 종료 때 버퍼의 줄이 사라짐) |
+| `checkpoint.every` | 벽 단계 안에서 그 시간마다 `stages/checkpoint_<0·1>_clumps.csv`·`_contacts.csv`·`_walls.yaml` (두 벌을 번갈아 씀. `_walls.yaml` 을 먼저 지우고 마지막에 씀: 없는 벌은 무효). `_walls.yaml` 에는 단계 이름과 그 단계의 시작 상태(시각, 벽 압력·위치, 다이 길이·부피)도 들어감. `--restart checkpoint` 가 더 새 벌에서 그 단계 안을 이어 감. clumps·walls 를 저장하는 단계가 끝나면 지움. 충전 단계에는 없음 (frames + `--resume`). 기본 0 = 안 씀 (2026-12-18 사용자 "1ms마다 저장하게 해줘 서버가 꺼질 수 있어서") |
 | `save: clumps` | `<단계>_clumps.csv` + `<단계>_spheres.vtk` (모든 구, 반지름 r, SI) |
 | `save: contacts` | `<단계>_contacts.csv` (접촉 종류, A, B, A가 받는 힘 f, 접촉점 X, 법선 n, 접선 변위, 접촉 시간, thornton 은 `delta_max`; 힘 0 이어도 이력이 있는 접촉 포함, §11) + **입자 응력** `<단계>_stress.csv`, VTK에 `pressure`·`von_mises` 배열 (S, 구만) + thornton 은 **접촉별 소성 상태** `<단계>_plastic.csv` (§11) |
 | `save: walls` | `<단계>_walls.yaml` (벽 위치·힘·압력, φ, φ_net; 서보 벽은 `servo_stiffness` = k̂, `servo_direction` = +1 가압 / −1 제하, §5) |
