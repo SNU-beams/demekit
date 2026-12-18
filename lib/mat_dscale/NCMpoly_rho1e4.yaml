@@ -1,0 +1,19 @@
+# lib/mat/NCMpoly.yaml 과 같고 밀도만 x1e4 (사용자 요청 2026-12-07: 밀도 4.8, 런에서는 1e4 배).
+# Crr 0: LPSCl_C8_rho1e4.yaml 과 같은 이유 (DEME 기본 구름 저항이 고압에서 회전 떨림을 만듦).
+version: 1
+materials:
+    NCMpoly:
+        density: "48000 g/cm^3"
+        E: "690 GPa"   # 2026-12-07 사용자: 690 MPa → 690 GPa (690 MPa 에서는 100 MPa 부터 층이 고체 두께보다 얇아짐)
+        nu: 0.3
+        CoR: 0.3
+        mu: 0.3
+        Crr: 0.0
+        source: "lib/mat/NCMpoly.yaml (사용자 지정 2026-12-07), 밀도 x1e4"
+pairs:
+    "NCMpoly-NCMpoly":
+        mu: 0.3
+    "NCMpoly-SUS304":
+        mu: 0.3
+    "NCMpoly-LPSCl_C8":
+        mu: 0.3

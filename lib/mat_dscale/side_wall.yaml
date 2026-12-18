@@ -1,0 +1,19 @@
+# 옆벽 전용 재료 (2026-12-16 사용자 결정: 앞으로 옆벽–입자 마찰 0, 위·아래 벽은 SUS304 그대로).
+# 물성은 SUS304 와 같고 mu 만 0. 런 yaml 에서 sides 벽만 material: SUS304_side 로 쓴다.
+# 주의: 벽 override 로 mu 를 바꾸면 이름이 SUS304 로 남아 다른 벽과 합쳐지고, 쌍 값(mu 0.3)이 우선함 → 별도 이름 + 쌍 명시.
+version: 1
+materials:
+    SUS304_side:
+        density: "7.93 g/cm^3"
+        E: "200 GPa"
+        nu: 0.265
+        CoR: 0.3
+        mu: 0.0
+        Crr: 0.0
+pairs:
+    "LPSCl_C8-SUS304_side":
+        mu: 0.0
+    "NCM811-SUS304_side":
+        mu: 0.0
+    "NCMpoly-SUS304_side":
+        mu: 0.0

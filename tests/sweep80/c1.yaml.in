@@ -1,0 +1,74 @@
+# 80x80 um 다이의 p_y 스윕, cond1 분말(지름 1.1 um 한 가지) 틀 (2026-12-18 사용자: "SE만 cond1, 2, 3으로 p_y = 0.1부터 2.0까지 0.1 단위로
+# 110/220/330/440 누르는거 ... 도메인 사이즈를 80 * 80으로 키우는거임~ 전부 다 옆벽 0으로. 이거 다 서버 gpu에 올릴거야").
+# 이 파일은 그대로 실행하지 않는다. tests/sweep80/run.sh 가 @NAME@ 과 @PY@ 를 채워 tests/sweep80/run/ 에 런 파일을 만든다:
+#   충전 런  @PY@ = 2.0 (라이브러리 값과 같음), load_ 와 hold_ 단계 줄은 뺌   → sweep80_c1_fill
+#   가압 런  @PY@ = 0.1 ... 2.0                                              → sweep80_c1_py0p1 ... sweep80_c1_py2p0
+# 가압 런은 충전하지 않는다: 충전 런의 approach 상태를 복사한 폴더에서 --restart approach 로 시작하므로 p_y 스무 개가 모두
+# 같은 층에서 출발한다. fill, approach 단계는 이름과 입자 구성을 맞추려고 적혀 있는 것.
+# 충전을 p_y 2 GPa 로 하는 이유: 밀도 x1e4 에서 낮은 p_y 로 충전하면 낙하 충돌마다 소성이 생김 (tests/py_sweep/run/c2_fill.yaml 머리말).
+# 이전 입도 시험(tests/gsd_press/run/c1_press*.yaml)과 다른 점:
+#   다이 30x30 -> 80x80 um (양은 같은 5 mg/cm^2, 입자 약 24만 개)
+#   옆벽 재료 SUS304 -> SUS304_side: 입자-옆벽 마찰 0 (lib/mat_dscale/side_wall.yaml, 2026-12-16 결정). 위·아래 벽은 mu 0.3 그대로
+#   p_y 를 재료 폴더 사본이 아니라 분말 override 로 지정 (재료 이름은 LPSCl_C8 그대로, 쌍 값도 그대로 적용됨)
+#   checkpoint 1 ms: 벽 단계 안에서 1 ms 마다 이어 갈 상태를 저장 ("1ms마다 저장하게 해줘 서버가 꺼질 수 있어서").
+#     끊긴 런은 run.sh 를 다시 시작하면 --restart checkpoint 로 그 단계 안에서 이어 간다. 충전은 frames 1 ms 에서 --resume.
+# 가압과 유지 조건은 입도 시험과 같음: 단계마다 110 MPa 를 1.1 ms 에, 도달 조건은 목표의 99 % + 안정;
+# 유지는 1 ms 가 지나고 압력이 목표의 99 % 이상이면 끝남, 길어도 3 ms.
+# 이 파일은 c2.yaml.in 에서 분말을 바꾸고 bin_size 줄을 뺀 것: 조건을 바꿀 때는 세 파일(c1, c2, c3)을 같이 바꿀 것.
+meta:
+    name: @NAME@
+    description: "80x80 um p_y 스윕: LPSCl cond1 (지름 1.1 um) (5 mg/cm^2), 옆벽 마찰 0, 일축 110-220-330-440 MPa, Thornton p_y @PY@ GPa (밀도 x1e4)"
+    seed: 12515
+
+libraries:
+    {mat: ../../../lib/mat_dscale, powder: ../../../lib/powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05
+    contact_model: thornton
+
+composition:
+    powders:
+        LPSCl_req_c1: {mass_fraction: 1.0, override: {override: {plastic: {py: "@PY@ GPa"}}}}
+    amount: {solid_volume: "168421 um^3"}   # 5 mg/cm^2 x 80x80 um / 1.9 g/cm^3
+
+domain:
+    shape: box
+    size: ["80 um", "80 um", "300 um"]   # 성긴 충전(0.2) 높이 약 132 um
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304,      measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304_side, measure: true}
+    top:    {type: servo, at: top,    material: SUS304,      measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+    checkpoint: {every: "1 ms"}
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}
+      until: {settled: {speed: "0.1 mm/s", window: "500 us"}}
+      max_time: "50 ms"
+      frames: {every: "1 ms"}
+      save: [clumps, contacts, walls]
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}, save: [clumps, contacts, walls]}
+    - {name: load_110, wall: top, motion: {servo: "110 MPa", ramp: "1.1 ms"}, until: {all: [{pressure: ">= 108.9 MPa"}, {stable: true}]}}
+    - {name: hold_110, wall: top, motion: {hold: "110 MPa"}, until: {all: [{time: "1 ms"}, {pressure: ">= 108.9 MPa"}]}, max_time: "3 ms", save: [clumps, contacts, walls]}
+    - {name: load_220, wall: top, motion: {servo: "220 MPa", ramp: "1.1 ms"}, until: {all: [{pressure: ">= 217.8 MPa"}, {stable: true}]}}
+    - {name: hold_220, wall: top, motion: {hold: "220 MPa"}, until: {all: [{time: "1 ms"}, {pressure: ">= 217.8 MPa"}]}, max_time: "3 ms", save: [clumps, contacts, walls]}
+    - {name: load_330, wall: top, motion: {servo: "330 MPa", ramp: "1.1 ms"}, until: {all: [{pressure: ">= 326.7 MPa"}, {stable: true}]}}
+    - {name: hold_330, wall: top, motion: {hold: "330 MPa"}, until: {all: [{time: "1 ms"}, {pressure: ">= 326.7 MPa"}]}, max_time: "3 ms", save: [clumps, contacts, walls]}
+    - {name: load_440, wall: top, motion: {servo: "440 MPa", ramp: "1.1 ms"}, until: {all: [{pressure: ">= 435.6 MPa"}, {stable: true}]}}
+    - {name: hold_440, wall: top, motion: {hold: "440 MPa"}, until: {all: [{time: "1 ms"}, {pressure: ">= 435.6 MPa"}]}, max_time: "3 ms", save: [clumps, contacts, walls]}

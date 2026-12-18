@@ -1,0 +1,69 @@
+# 80x80 um 다이의 p_y 스윕, NCM + cond2 혼합 틀 (2026-12-18 사용자: "SE(cond2) + NCM p_y = 0.1부터 2.0까지 0.1 단위로
+# 누르는거 (구형) ... SE만 올리는거 끝나면 SE + NCM 같이 올리는거 하기 ... 도메인 사이즈를 80 * 80으로 ... 전부 다 옆벽 0으로").
+# 이 파일은 그대로 실행하지 않는다. tests/sweep80/run.sh 가 @NAME@ 과 @PY@ 를 채워 tests/sweep80/run/ 에 런 파일을 만든다
+# (충전 런과 가압 런을 만드는 방법, checkpoint, 옆벽 재료는 c2.yaml.in 머리말).
+#   충전 런 sweep80_mix_fill (LPSCl p_y 2.0 GPa), 가압 런 sweep80_mix_py0p1 ... sweep80_mix_py2p0
+# 조성과 양은 tests/gsd_press/run/mix8515_press.yaml 과 같고 다이만 40x40 -> 80x80 um:
+#   NCMpoly 85 wt% + LPSCl cond2 15 wt%, NCM 만 10 mg/cm^2 (2026-12-16 사용자: "85:15로 눌러볼래?", "NCM 기준 로딩 10mg/cm2로 해봐")
+#   NCM  10 mg/cm^2 x 80x80 um / 4.8 g/cm^3 = 133333 um^3,  LPSCl  NCM 질량 x 15/85 / 1.9 g/cm^3 = 59443 um^3
+# NCM 은 탄성 (E 690 -> 130 GPa override, plastic 없음), LPSCl 에만 p_y. 쌍은 두 재료 중 작은 p_y 에서 항복하므로 (thornton.cu)
+# LPSCl-LPSCl, NCM-LPSCl, LPSCl-벽 접촉은 p_y @PY@ GPa, NCM-NCM, NCM-벽 접촉은 탄성(Hertz).
+# 시드는 mix8515 의 첫 시드와 같은 20210601.
+meta:
+    name: @NAME@
+    description: "80x80 um p_y 스윕: NCMpoly (E 130 GPa, 탄성) 85 wt% + LPSCl cond2 15 wt% (NCM 10 mg/cm^2), 옆벽 마찰 0, 일축 110-220-330-440 MPa, Thornton LPSCl p_y @PY@ GPa (밀도 x1e4)"
+    seed: 20210601
+
+libraries:
+    {mat: ../../../lib/mat_dscale, powder: ../../../lib/powder}
+
+output:
+    dir: ~/deme-work/assb/{meta.name}
+
+solver:
+    device: 0
+    step_size: auto
+    step_fraction: 0.05
+    contact_model: thornton
+
+composition:
+    powders:
+        NCMpoly: {mass_fraction: 0.85, override: {override: {E: "130 GPa"}}}   # E 690 -> 130 GPa
+        LPSCl_req_c2: {mass_fraction: 0.15, override: {override: {plastic: {py: "@PY@ GPa"}}}}
+    amount: {solid_volume: "192776 um^3"}   # NCM 133333 + LPSCl 59443 um^3 (실제 밀도 기준 NCM 10 mg/cm^2)
+
+domain:
+    shape: box
+    size: ["80 um", "80 um", "400 um"]   # 성긴 충전(0.2) 높이 약 151 um
+    origin: bottom_center
+
+walls:
+    bottom: {type: fixed, at: bottom, material: SUS304,      measure: true}
+    sides:  {type: fixed, at: sides,  material: SUS304_side, measure: true}
+    top:    {type: servo, at: top,    material: SUS304,      measure: true, start: above_bed, area: auto}
+
+defaults:
+    chunk_time: "50 us"
+    max_speed: "1 m/s"
+    inertial_number_max: 1.0e-3
+    stable: {vrms: "1 mm/s", checks: 10}
+    max_time: "20 ms"
+    on_timeout: warn
+    checkpoint: {every: "1 ms"}
+
+stages:
+    - name: fill
+      fill: {powders: all, loose_fraction: 0.2, inject_velocity: "0.05 m/s"}
+      until: {settled: {speed: "0.1 mm/s", window: "500 us"}}
+      max_time: "50 ms"
+      frames: {every: "1 ms"}
+      save: [clumps, contacts, walls]
+    - {name: approach, wall: top, motion: {velocity: "-0.01 m/s"}, until: {contact: true}, save: [clumps, contacts, walls]}
+    - {name: load_110, wall: top, motion: {servo: "110 MPa", ramp: "1.1 ms"}, until: {all: [{pressure: ">= 108.9 MPa"}, {stable: true}]}}
+    - {name: hold_110, wall: top, motion: {hold: "110 MPa"}, until: {all: [{time: "1 ms"}, {pressure: ">= 108.9 MPa"}]}, max_time: "3 ms", save: [clumps, contacts, walls]}
+    - {name: load_220, wall: top, motion: {servo: "220 MPa", ramp: "1.1 ms"}, until: {all: [{pressure: ">= 217.8 MPa"}, {stable: true}]}}
+    - {name: hold_220, wall: top, motion: {hold: "220 MPa"}, until: {all: [{time: "1 ms"}, {pressure: ">= 217.8 MPa"}]}, max_time: "3 ms", save: [clumps, contacts, walls]}
+    - {name: load_330, wall: top, motion: {servo: "330 MPa", ramp: "1.1 ms"}, until: {all: [{pressure: ">= 326.7 MPa"}, {stable: true}]}}
+    - {name: hold_330, wall: top, motion: {hold: "330 MPa"}, until: {all: [{time: "1 ms"}, {pressure: ">= 326.7 MPa"}]}, max_time: "3 ms", save: [clumps, contacts, walls]}
+    - {name: load_440, wall: top, motion: {servo: "440 MPa", ramp: "1.1 ms"}, until: {all: [{pressure: ">= 435.6 MPa"}, {stable: true}]}}
+    - {name: hold_440, wall: top, motion: {hold: "440 MPa"}, until: {all: [{time: "1 ms"}, {pressure: ">= 435.6 MPa"}]}, max_time: "3 ms", save: [clumps, contacts, walls]}

@@ -1,0 +1,23 @@
+# 사용자 요청 2026-12-07: NCMpoly. 구형, 입자 크기 분포는 NCM811 과 같음 (psa/PSA_NCM811.txt, 범위 1.5-16.4 um), 구간 12 개.
+# 물성: mat/NCMpoly.yaml (E 690 GPa, nu 0.3, 밀도 4.8 g/cm^3, CoR 0.3, mu 0.3).
+version: 1
+powders:
+  NCMpoly:
+    material: NCMpoly
+    psa: {file: psa/PSA_NCM811.txt, format: malvern_volume_in, basis: volume, average: true}
+    d_min: "1.5 um"
+    d_max: "16.4 um"
+    n_bins: 12
+    bin_mode: equal_volume
+    shape: {type: sphere}
+
+  # 2026-12-07 사용자 요청: NCMpoly 와 같은 분포(NCM811 PSA, 구간 12개)를 볼록 다면체로. 꼭짓점 수는 16~22 에서 균일 추첨
+  # (모양 21개를 만들고 모양마다 꼭짓점 수를 따로 뽑음; 각 구간 입자를 21개 모양에 고르게 나눔).
+  NCMpoly_v16_22:
+    material: NCMpoly
+    psa: {file: psa/PSA_NCM811.txt, format: malvern_volume_in, basis: volume, average: true}
+    d_min: "1.5 um"
+    d_max: "16.4 um"
+    n_bins: 12
+    bin_mode: equal_volume
+    shape: {type: mesh, source: {random_convex: {n_vertices: [16, 22]}}, max_shapes: 21, pick: all}
